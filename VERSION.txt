@@ -1,3 +1,18 @@
+beautify.280 变更（.279 后右侧斜度仍不对：锁住真窗矩阵，杜绝飞行期 tilt 漂移）：
+- 用户 log121 + 视频：.279 的 `DOCK FLIGHT quad` 已经与 DUMP2 的 container
+  AABB/矩阵完全一致（dst 四角 341.7,63.5 / 417.1,56.2 / 417.1,254.5 /
+  341.7,247.2；lockM 与 m11=0.281/m14=-0.0003/m34=-0.0014 同源），
+  但侧窗右半边仍比稳态平。结论：粒子 quad 已对，漂移发生在
+  **真窗 mask 所依附的 container 自身矩阵**——飞行 2.3s 内 ring applyTilt
+  与 enforce 两个 writer / 两套 base 仍在逐帧改写 container.transform，
+  .267 只让 enforce 在飞行期 return，ring 并未让位。
+- 修复（AxsDismissEffect.xm）：AXSDockFlightDriver 在 installLayers 时抓拍
+  flip 帧 container.layer.transform（=投影 quad 的同一矩阵），整个飞行期
+  displayLink 每帧重新写回该矩阵（禁用隐式动画）；stop 时解锁交还原生。
+  真窗揭示、粒子 quad、稳态侧窗三者从此共用同一透视。 quad 日志追加
+  lockM=m11,m14,m34 便于下次直接核对。
+- 其余（四边形 shader、方向时钟、光晕抑制、docked 驱动宿主 tilt）不变。
+
 beautify.279 变更（修转场侧窗右半边侧倾比稳态小：粒子层改用真实侧窗投影四边形）：
 - 用户 sc-dismiss-effect(120).log + 视频实证：正向聚合/反向消散时侧窗右侧
   斜度比真实侧窗小一点。日志铁证：

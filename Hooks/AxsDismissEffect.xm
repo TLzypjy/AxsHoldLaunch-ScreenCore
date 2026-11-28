@@ -2159,6 +2159,12 @@ static void axs_dm_install(NSString *name, const char *expectedSig, NSUInteger a
 @property (nonatomic, weak)   UIView *realCard;
 @property (nonatomic, strong) CALayer *realMask;
 @property (nonatomic, strong) CALayer *savedMask;
+// .280: lock the REAL container transform to the exact matrix whose projected
+// corners were handed to Metal. Ring/enforce are two independent writers and
+// can drift during the 2.3s flight; that drift is what made the revealed
+// right half less slanted than the particle quad / steady side window.
+@property (nonatomic, assign) CATransform3D flightLockTransform;
+@property (nonatomic, assign) BOOL flightLockValid;
 @property (nonatomic, assign) BOOL toDock;   // .273: source glow fades out / target glow fades in
 - (void)startWithWindow:(UIWindow *)window
                 srcShot:(UIImage *)srcShot
@@ -2252,6 +2258,10 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
 
     UIView *card = self.realCard;
     if (card == nil || card.layer == nil) return;
+    // .280: capture the flip-frame transform. The quad handed to Metal is
+    // projected from this very matrix, so the real view reveal must keep it.
+    self.flightLockTransform = card.layer.transform;
+    self.flightLockValid = YES;
     CALayer *mask = [CALayer layer];
     mask.frame = card.layer.bounds;
     mask.contentsGravity = kCAGravityResize;
@@ -2356,6 +2366,18 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
         CFTimeInterval elapsed = CACurrentMediaTime() - self.start;
         CGFloat t = self.duration > 0 ? (CGFloat)(elapsed / self.duration) : 1.0f;
         if (t < 0) t = 0; if (t > 1) t = 1;
+        // .280: keep the true view on the exact matrix used for the quad.
+        // Re-applied every frame so neither ring applyTilt nor native layout
+        // can quietly change the perspective mid-flight.
+        if (self.flightLockValid && self.realCard.layer != nil) {
+            CALayer *lockLayer = self.realCard.layer;
+            if (!CATransform3DEqualToTransform(lockLayer.transform, self.flightLockTransform)) {
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                lockLayer.transform = self.flightLockTransform;
+                [CATransaction commit];
+            }
+        }
         [self paintRealMask:t];
         if (t >= 1.0) [self paintRealMask:1.0];
         // .274: ring/gradient/shape live on a separate mount layer and follow
@@ -2398,6 +2420,7 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
             @try { rc.layer.mask = self.savedMask; } @catch (NSException *ignored) { }
         }
         self.realMask = nil; self.savedMask = nil; self.realCard = nil;
+        self.flightLockValid = NO;
         if (self.srcLayer != nil) { @try { [self.srcLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.srcLayer = nil; }
         self.srcMaskLayer = nil;
         if (self.dstLayer != nil) { @try { [self.dstLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.dstLayer = nil; }
@@ -3091,12 +3114,15 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    toDock ? 1 : 0, departDir, arriveDir, duration, density,
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
-                   @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d",
+                   @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
+                   @"lockM=%.4f,%.5f,%.5f",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
                    dstQuad[2].x, dstQuad[2].y, dstQuad[3].x, dstQuad[3].y,
-                   axs_dock_lastDockedQuadValid ? 1 : 0);
+                   axs_dock_lastDockedQuadValid ? 1 : 0,
+                   driver.flightLockTransform.m11, driver.flightLockTransform.m14,
+                   driver.flightLockTransform.m34);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
