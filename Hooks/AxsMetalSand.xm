@@ -299,46 +299,20 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float2 ctr = bb*bb*bb*sp + 3.0f*bb*bb*f*c1 + 3.0f*bb*f*f*c2 + f*f*f*ep;\n\
         float grain = mix(1.15f, 2.4f, dustHash(float2(mx,my)+float2(79.23)));\n\
         bool flying = (u.time>=dep && u.time<arr);\n\
-        // .270: three-phase. Before dep -> real source pixel cell. Flying ->
-\
-        // colored grain. After arr -> the grain becomes a REAL destination
-\
-        // cell: it parks on its target quad and samples the target window
-\
-        // texture at that cell (reference mix(grain,target,dock)). No discard.
-\
-        float2 cellLo = float2(axsMiniX(mx), axsMiniY(my));
-\
-        float2 cellHi = float2(axsMiniX(mx+1u), axsMiniY(my+1u));
-\
-        float2 dstUV = mix(cellLo, cellHi, corner);
-\
-        float2 dstPP = u.origin + dstUV*u.cardSize;
-\
-        float docked = (u.time>=arr) ? 1.0f : 0.0f;
-\
-        float2 pp = (u.time<dep) ? (u.srcOrigin+mv*u.srcSize)
-\
-                  : (flying ? (ctr+(corner-0.5f)*grain) : dstPP);
-\
-        DustVertex o3;
-\
-        o3.position=float4(2.0f*pp.x/u.viewport.x-1.0f,1.0f-2.0f*pp.y/u.viewport.y,0.0f,1.0f);
-\
-        // uv stays source-space for sampling; docked cells carry a flag and
-\
-        // the fragment re-derives destination UV from the same cell hash.
-\
-        o3.uv=mv;
-\
-        o3.local=corner*2.0f-1.0f;
-\
-        o3.fade=flying?1.0f:0.0f;
-\
-        o3.breakage=docked;
-\
-        o3.dock=f;
-\
+        float2 cellLo = float2(axsMiniX(mx), axsMiniY(my));\n\
+        float2 cellHi = float2(axsMiniX(mx+1u), axsMiniY(my+1u));\n\
+        float2 dstUV = mix(cellLo, cellHi, corner);\n\
+        float2 dstPP = u.origin + dstUV*u.cardSize;\n\
+        float docked = (u.time>=arr) ? 1.0f : 0.0f;\n\
+        float2 pp = (u.time<dep) ? (u.srcOrigin+mv*u.srcSize)\n\
+                  : (flying ? (ctr+(corner-0.5f)*grain) : dstPP);\n\
+        DustVertex o3;\n\
+        o3.position=float4(2.0f*pp.x/u.viewport.x-1.0f,1.0f-2.0f*pp.y/u.viewport.y,0.0f,1.0f);\n\
+        o3.uv=mv;\n\
+        o3.local=corner*2.0f-1.0f;\n\
+        o3.fade=flying?1.0f:0.0f;\n\
+        o3.breakage=docked;\n\
+        o3.dock=f;\n\
         o3.tint=float3(0.0f);\n\
         o3.isOpen=3.0f;\n\
         o3.noiseX=dustHash(float2(mx,my)+float2(11.73));\n\
@@ -493,22 +467,13 @@ fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms
     constexpr sampler sampleImage(coord::normalized,address::clamp_to_edge,filter::linear);\n\
     float4 texel=image.sample(sampleImage,in.uv);\n\
     if (in.isOpen > 2.5) {\n\
-        if (in.fade < 0.5f) {
-\
-            // .270: before departure this cell is the REAL source pixel.
-\
-            if (in.breakage > 0.5f) {
-\
-                float4 dst = windowImage.sample(sampleImage, in.uv);
-\
-                return dst.a > 0.001f ? dst : texel;
-\
-            }
-\
-            return texel;
-\
-        }
-\
+        if (in.fade < 0.5f) {\n\
+            if (in.breakage > 0.5f) {\n\
+                float4 dst = windowImage.sample(sampleImage, in.uv);\n\
+                return dst.a > 0.001f ? dst : texel;\n\
+            }\n\
+            return texel;\n\
+        }\n\
         float2 lp=(in.local+1.0f)*0.5f;\n\
         float roundDust=1.0f-smoothstep(0.32f,0.51f,length(lp-0.5f));\n\
         float core=1.0f-smoothstep(0.0f,0.40f,length(lp-0.5f));\n\
