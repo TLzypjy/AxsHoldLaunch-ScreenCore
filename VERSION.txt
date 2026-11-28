@@ -1,3 +1,26 @@
+beautify.277 变更（撤销强制回正面，转场期侧倾跟真实侧窗对上）：
+- 用户新视频+明确方向：「不应该是转场期间强制窗口回正面，而是转场期间的
+  侧倾角度要跟真实侧窗的侧倾角度对上；我点击侧窗去转浮窗的时候侧窗的
+  侧倾角度回正了一点，所以光晕就出现了」。f0135–f0148 右上侧窗明显侧倾，
+  f0149 起消散，点击瞬间侧窗回正一点即露半边光晕。
+- 根因：反向（侧窗→浮窗）翻转瞬间 docked YES→NO，applyTilt 的 shouldTilt
+  立刻变 NO、侧窗侧倾被清掉（回正一点）。真实侧窗此刻正消散、仍是斜的，
+  ring/glow 按 2D 几何画且与斜窗错位 → 半边光晕。.276 的"强制回正面"
+  只把这个回正做得更彻底，方向完全反了。
+- 修复（AxsBeautifyRing.xm）：
+  ① 撤销 .276 的 shouldTilt 尾项 !axs_ring_haloSuppressedNow()；
+  ② dockFlipped 首帧抓拍翻转前态 flightTiltFromSide/flightTiltSide，arm
+     flightTiltHold=YES；
+  ③ shouldTilt 用 tiltDocked = docked || holdSideTilt，其中 holdSideTilt =
+     flightTiltHold && flightTiltFromSide && haloSuppressedNow()——反向转场
+     全程保持翻转前抓拍的侧窗侧倾（含方向），与真实侧窗对上；正向翻转后
+     docked=YES 本就倾斜，无需 hold。
+  ④ 光晕压制窗口/attach 初始化/applyGlow 末尾保持 .276 不变，转场全程
+     glow 仍隐藏，落位完成后才恢复。
+- 时序自洽：flight 结束 clearFlightReveal + 1.6s 窗口到期后 hold 自动失效，
+  docked=NO 正常回正浮窗；下次 dockFlipped 重新抓拍。
+- CI：撤销旧 force-front 断言，新增 8 条 .277 断言锁住 hold 机制。
+
 beautify.276 变更（半边光晕根因=侧倾，转场期强制正面）：
 - 用户新视频+实锤：「侧倾角度调为 0 就不会有」。f0167 附近浮窗带侧倾，
   右上/边缘露出一条斜向光晕描边，f0180 转正后消失。
