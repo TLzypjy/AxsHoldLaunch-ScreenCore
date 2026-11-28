@@ -1,3 +1,17 @@
+beautify.273 变更（修复反向浮窗四周光晕整圈突现）：
+- 用户真机视频逐帧：f0174-f0190 浮窗内容已按 mask 逐格显现且无光晕，
+  f0196 四周紫色光晕整圈一次性出现。根因：ring/glowInner/glowOuter 挂在
+  「非裁剪祖先 mountLayer」上（AxsBeautifyRing.xm attach），不在
+  container.layer 子树里，因此 .272 的 container.layer.mask 盖不到它们；
+  ring 的每帧可见性按 docked 状态直接给 hidden=NO / opacity=1。
+- 修复：新增 axs_ring_setFlightReveal/clearFlightReveal 全局进度；
+  AXSDockFlightDriver 每帧按方向给出进度——正向 1-smooth(0,0.66,t)（源浮窗
+  光晕随消散退掉），反向 smooth(0.30,0.96,t)（目标浮窗光晕随揭示涨起）；
+  ring/gradient/shape/glowInner/glowOuter 在可见性提交和 applyGlow 末尾
+  都按该进度覆盖 opacity，stop 时清空交还常规规则。
+- 首帧前先设初始进度（正向 1 / 反向 0），避免 tick 前闪一圈。
+- CI 新增 5 条断言；版本升至 .273。
+
 beautify.272 变更（修复 .271「粒子有、真窗原生弹过去」）：
 - 用户真机视频实锤：粒子在飞，但浮窗和侧窗都是原生动画直接弹到目标位，
   没有任何逐格揭示。逐帧看 f0000-f0036 大浮窗完整、f0054 直接消失，

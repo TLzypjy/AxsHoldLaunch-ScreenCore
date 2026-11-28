@@ -2153,6 +2153,7 @@ static void axs_dm_install(NSString *name, const char *expectedSig, NSUInteger a
 @property (nonatomic, weak)   UIView *realCard;
 @property (nonatomic, strong) CALayer *realMask;
 @property (nonatomic, strong) CALayer *savedMask;
+@property (nonatomic, assign) BOOL toDock;   // .273: source glow fades out / target glow fades in
 - (void)startWithWindow:(UIWindow *)window
                 srcShot:(UIImage *)srcShot
                 dstShot:(UIImage *)dstShot
@@ -2351,6 +2352,13 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
         if (t < 0) t = 0; if (t > 1) t = 1;
         [self paintRealMask:t];
         if (t >= 1.0) [self paintRealMask:1.0];
+        // .273: ring/glow are on a separate mount layer and are not covered by
+        // container.layer.mask. Fade them with the same front: source float
+        // glow dies as it dissolves, target float glow rises as it reveals.
+        CGFloat decor = self.toDock
+            ? (1.0f - axs_dock_smooth(0.0f, 0.66f, t))
+            : axs_dock_smooth(0.30f, 0.96f, t);
+        axs_ring_setFlightReveal(decor);
     } @catch (NSException *ignored) {
         [self stop];
     }
@@ -2359,6 +2367,7 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
 - (void)stop {
     @try {
         [_link invalidate]; _link = nil;
+        axs_ring_clearFlightReveal();   // .273: hand decoration back to normal rules
         // .252: 揭示真实容器（任意路径的 stop 都必须兜底恢复，避免永久隐身）。
         UIView *card = _flightCard;
         if (_hidCard && card != nil) {
@@ -2399,6 +2408,10 @@ static char axs_dock_flightDriverKey;
 // .256: ring 宿主 tilt 强制接口（快照烤 tilt 用），实现在 AxsBeautifyRing.xm
 extern void axs_ring_forceTiltOff(void);
 extern void axs_ring_forceTiltSync(void);
+// .273: ring/glow live on a separate mount layer, not under container.layer.mask.
+// Drive their opacity from the same flight progress so the halo never pops on.
+extern void axs_ring_setFlightReveal(CGFloat progress);
+extern void axs_ring_clearFlightReveal(void);
 
 // ===== beautify.228: 浮窗→侧窗 粒子聚合 ====================================
 // 由 AxsBeautifyRing.xm 的 dock 翻转检测调用（浮窗变侧窗的那一帧）。
@@ -2984,6 +2997,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // start, so realCard was nil, no mask was ever mounted, and the real
         // container simply popped to the target frame with the native flip.
         driver.realCard = container;
+        driver.toDock = toDock;   // .273: direction-aware ring/glow reveal
         [driver startWithWindow:win
                         srcShot:srcShot
                         dstShot:dstShot
@@ -3020,6 +3034,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         }
 
         axs_dock_assembleInFlight = YES;
+        axs_ring_setFlightReveal(toDock ? 1.0f : 0.0f);   // .273: no pre-tick halo pop
         axs_dm_log(@"DOCK FLIGHT play from=%@ to=%@ toDock=%d dep=%u arr=%u dur=%.2f dens=%.2f srcR=%.1f dstR=%.1f snap-src snap-dst",
                    NSStringFromCGRect(fromFrame), NSStringFromCGRect(toFrame),
                    toDock ? 1 : 0, departDir, arriveDir, duration, density,

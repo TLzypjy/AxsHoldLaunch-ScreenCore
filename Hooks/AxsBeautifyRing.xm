@@ -805,6 +805,20 @@ static CGFloat axs_ring_glowBrightnessFactor(void) {
     return (CGFloat)(axs_ring_glowBrightness() / 100.0 * 2.0);
 }
 
+// .273: dock-flight decoration reveal. -1 = inactive (normal per-frame rules).
+// The ring/glow layers live on a separate non-clipping mount layer, so the
+// per-cell mask on container.layer does NOT mask them. Without this, the
+// reverse transition shows the real float window revealing cell-by-cell while
+// its four-side halo pops on all at once at the end. The flight driver now
+// feeds the same progress here so ring/glow fade with the reveal front.
+static CGFloat axs_ring_flightReveal = -1.0;
+void axs_ring_setFlightReveal(CGFloat progress) {
+    axs_ring_flightReveal = progress;
+}
+void axs_ring_clearFlightReveal(void) {
+    axs_ring_flightReveal = -1.0;
+}
+
 // --- 跑马灯：conic 闭环取色 + 渐变层线性旋转（TXT beautify.24 三.3.A） --------
 
 static NSArray<UIColor *> *axs_ring_rainbow(void) {
@@ -1184,6 +1198,19 @@ static void axs_ring_applyGlow(AXSRingLinkDriver *driver, CGRect bounds,
     driver.lastGlowInnerOp = innerOp;
     driver.lastGlowOuterOp = outerOp;
     driver.lastGlowColorObj = color;
+
+    // .273: applyGlow runs after the visibility commit above; re-assert the
+    // flight progress here so it cannot restore a full-strength halo mid-reveal.
+    if (axs_ring_flightReveal >= 0.0) {
+        CGFloat rp = axs_ring_flightReveal;
+        BOOL showGlow = (rp > 0.001)
+                     && axs_ring_glowAllowedFor(axs_ring_containerIsDocked(driver.container),
+                                                driver.container);
+        driver.glowInner.hidden = !showGlow;
+        driver.glowOuter.hidden = !showGlow;
+        driver.glowInner.opacity = showGlow ? rp : 0.0;
+        driver.glowOuter.opacity = showGlow ? rp : 0.0;
+    }
 }
 
 static NSMutableDictionary<NSString *, AXSRingLinkDriver *> *axs_ring_drivers = nil;
@@ -1411,6 +1438,31 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
     if (driver.glowOuter != nil) {
         driver.glowOuter.hidden = !glowAllowed;
         driver.glowOuter.opacity = glowAllowed ? 1.0 : 0.0;
+    }
+    // .273: during a dock flight the decoration must follow the same reveal
+    // front as the real container mask, never pop on as a finished ring.
+    if (axs_ring_flightReveal >= 0.0) {
+        CGFloat rp = axs_ring_flightReveal;
+        BOOL showRing = ringAllowed && rp > 0.001;
+        driver.ring.hidden = !showRing;
+        driver.ring.opacity = showRing ? rp : 0.0;
+        if (driver.gradient != nil) {
+            driver.gradient.hidden = !showRing;
+            driver.gradient.opacity = showRing ? rp : 0.0;
+        }
+        if (driver.shape != nil) {
+            driver.shape.hidden = !showRing;
+            driver.shape.opacity = showRing ? rp : 0.0;
+        }
+        BOOL showGlow = glowAllowed && rp > 0.001;
+        if (driver.glowInner != nil) {
+            driver.glowInner.hidden = !showGlow;
+            driver.glowInner.opacity = showGlow ? rp : 0.0;
+        }
+        if (driver.glowOuter != nil) {
+            driver.glowOuter.hidden = !showGlow;
+            driver.glowOuter.opacity = showGlow ? rp : 0.0;
+        }
     }
     [CATransaction commit];
     driver.lastIsDocked = docked;
