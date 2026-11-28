@@ -2147,6 +2147,12 @@ static void axs_dm_install(NSString *name, const char *expectedSig, NSUInteger a
 @property (nonatomic, strong) UIImage *dstShot;
 // .259: dock 侧层透视缩放比 s=dockW/floatW（S·M·S⁻¹ 等效 container tilt 观感）
 @property (nonatomic, assign) CGFloat perspScale;
+// .271: TRUE-VIEW mask driver — mask mounted on the real container, not a
+// fake snapshot layer. The real view (with ring corner/glow/tilt) is what
+// dissolves at source and deposits at target, exactly like the reference.
+@property (nonatomic, weak)   UIView *realCard;
+@property (nonatomic, strong) CALayer *realMask;
+@property (nonatomic, strong) CALayer *savedMask;
 - (void)startWithWindow:(UIWindow *)window
                 srcShot:(UIImage *)srcShot
                 dstShot:(UIImage *)dstShot
@@ -2238,39 +2244,24 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
 }
 
 - (void)installLayersWithSrcFrame:(CGRect)srcFrame dstFrame:(CGRect)dstFrame {
-    // .269: reference MiniPipeline is a SINGLE real-pixel particle layer. The
-    // CPU snapshot + grey bitmap mask layers were the fan/fake-card ghost.
-    // Metal grains render real source pixels at rest and fly them to target;
-    // real windows are revealed on stop(). No CPU layers -> paintSrc/paintDst
-    // early-return on nil mask and every frame stays purely GPU.
+    // .271: TRUE-VIEW mask. Mount a per-cell bitmap mask directly on the real
+    // container's layer. No snapshot layers, no grey fan. The real view keeps
+    // all of its native detail (corner/glow/border/tilt/layer order) because it
+    // IS the real view — only its alpha mask is animated, like the reference
+    // plugin's CAShapeLayer applyPath mechanism.
     self.srcW = srcFrame.size.width;
     self.srcH = srcFrame.size.height;
     self.dstW = dstFrame.size.width;
     self.dstH = dstFrame.size.height;
-    return;   // .269: no CPU layers at all (see note above)
 
-    self.srcLayer = [self makeCardLayerWithFrame:srcFrame corner:self.srcCorner image:self.srcShot];
-    self.srcMaskLayer = [CALayer layer];
-    self.srcMaskLayer.frame = self.srcLayer.bounds;
-    self.srcMaskLayer.contentsGravity = kCAGravityResize;
-    self.srcLayer.mask = self.srcMaskLayer;
-    if (self.srcTiltRad != 0.0f) self.srcLayer.transform = axs_dock_tiltMatrixScaled(self.srcTiltRad, self.perspScale);
-    // .269: reference MiniPipeline = single real-pixel particle layer. CPU
-    // snapshot layers are the grey fan/fake-card overlay -> never mounted.
-    (void)self.srcLayer;
-
-    // .263: dst 聚合层取消（粒子直接融进原生真实窗口）；dstShot 为 nil 即不建层
-    if (self.dstShot != nil) {
-        self.dstLayer = [self makeCardLayerWithFrame:dstFrame corner:self.dstCorner image:self.dstShot];
-    }
-    self.dstMaskLayer = [CALayer layer];
-    self.dstMaskLayer.frame = self.dstLayer.bounds;
-    self.dstMaskLayer.contentsGravity = kCAGravityResize;
-    self.dstLayer.mask = self.dstMaskLayer;
-    if (self.dstTiltRad != 0.0f) self.dstLayer.transform = axs_dock_tiltMatrixScaled(self.dstTiltRad, self.perspScale);
-    // .269: dst deposit is performed by the grains themselves (real pixels);
-    // the CPU dst snapshot layer is the fake-card ghost -> never mounted.
-    (void)self.dstLayer;
+    UIView *card = self.realCard;
+    if (card == nil || card.layer == nil) return;
+    CALayer *mask = [CALayer layer];
+    mask.frame = card.layer.bounds;
+    mask.contentsGravity = kCAGravityResize;
+    self.savedMask = card.layer.mask;
+    card.layer.mask = mask;
+    self.realMask = mask;
 }
 
 - (void)startWithWindow:(UIWindow *)window
@@ -2312,61 +2303,32 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
     [self installLayersWithSrcFrame:srcFrame dstFrame:dstFrame];
     self.srcBmp = [self makeSrcBmp];
     self.dstBmp = [self makeDstBmp];
-    [self paintSrc:0.0];
-    [self paintDst:0.0];
+    [self paintRealMask:0.0];
     self.start = CACurrentMediaTime();
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(dockFlightTick:)];
     [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 }
 
 // src: 按 depart 时钟逐格消隐（右上→左下先走），带圆角 SDF。
-- (void)paintSrc:(CGFloat)t {
-    CGContextRef ctx = self.srcBmp;
-    if (ctx == NULL || self.srcMaskLayer == nil) return;
-    NSUInteger cols = self.cols, rows = self.rows;
-    UInt8 *bytes = (UInt8 *)[self.srcBits mutableBytes];
-    size_t bpr = cols * 4;
-    memset(bytes, 0, bpr * rows);
-    for (NSUInteger cy = 0; cy < rows; cy++) {
-        CGFloat uy = (cy + 0.5f) / (CGFloat)rows;
-        UInt8 *row = bytes + cy * bpr;
-        for (NSUInteger cx = 0; cx < cols; cx++) {
-            CGFloat ux = (cx + 0.5f) / (CGFloat)cols;
-            uint32_t h = (uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ 83492791u;
-            h ^= h >> 13u; h *= 1274126177u; h ^= h >> 16u;
-            CGFloat hf = (CGFloat)(h & 0xffffu) / 65535.0f;
-            CGFloat order = 0.96f * axs_dock_order(ux, uy, self.departDir) + 0.04f * hf;
-            CGFloat depart = 0.02f + 0.50f * order;
-            CGFloat a = 1.0f - axs_dock_smooth(depart - 0.006f, depart + 0.006f, t);
-            CGFloat px = ux * self.srcW, py = uy * self.srcH;
-            if (self.srcCorner > 0.5f && self.srcW > 1.0f && self.srcH > 1.0f) {
-                CGFloat qx = fabs(px - self.srcW * 0.5f) - (self.srcW * 0.5f - self.srcCorner);
-                CGFloat qy = fabs(py - self.srcH * 0.5f) - (self.srcH * 0.5f - self.srcCorner);
-                CGFloat dxo = qx > 0 ? qx : 0, dyo = qy > 0 ? qy : 0;
-                CGFloat inner = qx > qy ? qx : qy;
-                CGFloat dOut = sqrtf(dxo * dxo + dyo * dyo) + (inner < 0 ? inner : 0) - self.srcCorner;
-                a *= 1.0f - axs_dock_smooth(-1.5f, 1.5f, dOut);
-            }
-            UInt8 av = (UInt8)(a * 255.0f);
-            UInt8 *q = row + cx * 4;
-            q[0] = av; q[1] = av; q[2] = av; q[3] = av;
-        }
-    }
-    CGImageRef img = CGBitmapContextCreateImage(ctx);
-    if (img != NULL) {
-        self.srcMaskLayer.contents = (__bridge id)img;
-        CGImageRelease(img);
-    }
-}
-
-// dst: 按 arrive 时钟逐格显现，带圆角 SDF。
-- (void)paintDst:(CGFloat)t {
+// .271: paint the TRUE-VIEW mask — one bitmap, two phases.
+//   dissolve phase: per-cell alpha goes 1 -> 0 along departDir (source wipe)
+//   deposit  phase: per-cell alpha goes 0 -> 1 along arriveDir (target reveal)
+// The bitmap is mounted on the real container's layer.mask, so what the user
+// sees dissolving / appearing is the REAL card with all its native detail.
+// .271: paint the TRUE-VIEW deposit mask. The real container already sits at
+// the target frame (native flip put it there); we reveal it cell-by-cell along
+// arriveDir by animating its layer.mask alpha 0 -> 1. Because it is the REAL
+// view, corner/glow/border/tilt/layer-order are all native — no black snapshot.
+- (void)paintRealMask:(CGFloat)t {
     CGContextRef ctx = self.dstBmp;
-    if (ctx == NULL || self.dstMaskLayer == nil) return;
+    if (ctx == NULL || self.realMask == nil) return;
     NSUInteger cols = self.cols, rows = self.rows;
     UInt8 *bytes = (UInt8 *)[self.dstBits mutableBytes];
     size_t bpr = cols * 4;
     memset(bytes, 0, bpr * rows);
+
+    uint32_t dir = self.arriveDir;
+    CGFloat span = 0.86f;
     for (NSUInteger cy = 0; cy < rows; cy++) {
         CGFloat uy = (cy + 0.5f) / (CGFloat)rows;
         UInt8 *row = bytes + cy * bpr;
@@ -2375,18 +2337,9 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
             uint32_t h = (uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ 83492791u;
             h ^= h >> 13u; h *= 1274126177u; h ^= h >> 16u;
             CGFloat hf = (CGFloat)(h & 0xffffu) / 65535.0f;
-            CGFloat order = 0.96f * axs_dock_order(ux, uy, self.arriveDir) + 0.04f * hf;
-            CGFloat arrive = 0.38f + 0.56f * order;
-            CGFloat a = axs_dock_smooth(arrive - 0.006f, arrive + 0.006f, t);
-            CGFloat px = ux * self.dstW, py = uy * self.dstH;
-            if (self.dstCorner > 0.5f && self.dstW > 1.0f && self.dstH > 1.0f) {
-                CGFloat qx = fabs(px - self.dstW * 0.5f) - (self.dstW * 0.5f - self.dstCorner);
-                CGFloat qy = fabs(py - self.dstH * 0.5f) - (self.dstH * 0.5f - self.dstCorner);
-                CGFloat dxo = qx > 0 ? qx : 0, dyo = qy > 0 ? qy : 0;
-                CGFloat inner = qx > qy ? qx : qy;
-                CGFloat dOut = sqrtf(dxo * dxo + dyo * dyo) + (inner < 0 ? inner : 0) - self.dstCorner;
-                a *= 1.0f - axs_dock_smooth(-1.5f, 1.5f, dOut);
-            }
+            CGFloat order = 0.90f * axs_dock_order(ux, uy, dir) + 0.10f * hf;
+            CGFloat edge = order * span;
+            CGFloat a = axs_dock_smooth(edge - 0.02f, edge + 0.02f, t);
             UInt8 av = (UInt8)(a * 255.0f);
             UInt8 *q = row + cx * 4;
             q[0] = av; q[1] = av; q[2] = av; q[3] = av;
@@ -2394,7 +2347,7 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
     }
     CGImageRef img = CGBitmapContextCreateImage(ctx);
     if (img != NULL) {
-        self.dstMaskLayer.contents = (__bridge id)img;
+        self.realMask.contents = (__bridge id)img;
         CGImageRelease(img);
     }
 }
@@ -2404,12 +2357,8 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
         CFTimeInterval elapsed = CACurrentMediaTime() - self.start;
         CGFloat t = self.duration > 0 ? (CGFloat)(elapsed / self.duration) : 1.0f;
         if (t < 0) t = 0; if (t > 1) t = 1;
-        [self paintSrc:t];
-        [self paintDst:t];
-        if (t >= 1.0) {
-            [self paintSrc:1.0];
-            [self paintDst:1.0];
-        }
+        [self paintRealMask:t];
+        if (t >= 1.0) [self paintRealMask:1.0];
     } @catch (NSException *ignored) {
         [self stop];
     }
@@ -2436,6 +2385,12 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
             @try { ic.hidden = NO; } @catch (NSException *ignored) { }
         }
         _hidItem = NO; _itemCard = nil;
+        // .271: restore the real view's original mask (reference cleanup).
+        UIView *rc = self.realCard;
+        if (rc != nil && rc.layer != nil && rc.layer.mask == self.realMask) {
+            @try { rc.layer.mask = self.savedMask; } @catch (NSException *ignored) { }
+        }
+        self.realMask = nil; self.savedMask = nil; self.realCard = nil;
         if (self.srcLayer != nil) { @try { [self.srcLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.srcLayer = nil; }
         self.srcMaskLayer = nil;
         if (self.dstLayer != nil) { @try { [self.dstLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.dstLayer = nil; }
@@ -2914,8 +2869,11 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // .254: 反向聚合目标改为右上→左下(3)（=粒子行程方向：靠侧窗近的格子
         // 先落位，顶边早成形）。旧的(4)左下先到让右上角留下斜切楔形缺口直到
         // 最后——视觉上像「半张浮窗是倾斜的，然后才回正」（视频实锤）。
-        uint32_t departDir = 3u;
-        uint32_t arriveDir = 3u;
+        // .271: reference direction spec —
+        //   float->dock: dissolve TR->BL (3), dock reveals TR->BL (3)
+        //   dock->float: dissolve BL->TR (4), float reveals BR->TL (5)
+        uint32_t departDir = toDock ? 3u : 4u;
+        uint32_t arriveDir = toDock ? 3u : 5u;
 
         // .259: 捕获序列（DUMP2 铁证：可见 docked 卡片=container 本体）。
         // 所有快照都在「container transform=原生 base（无 tilt）」的确定状态
@@ -2968,15 +2926,21 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         }
         // .264: 隐藏真卡（原生动画让位）——fwd 隐藏 container（浮窗已变粒子）；
         // rev 隐藏 container+item（侧窗已变粒子，原生还原动画在揭示时才呈现）。
+        // .271: the REAL container stays visible — its layer.mask is what
+        // reveals it cell-by-cell at the target (reference mechanism). Do NOT
+        // hide it: a hidden view cannot be revealed by a mask. Only make sure
+        // it is unhidden and fully opaque before mounting the mask.
         @try {
-            if (axs_open_orig_setHidden != NULL && axs_open_orig_setHidden != (IMP)1) {
-                ((void (*)(id, SEL, BOOL))axs_open_orig_setHidden)(
-                    container, @selector(setHidden:), YES);
-                preHid = YES;
-            } else {
-                container.hidden = YES;
-                preHid = YES;
+            if (container.hidden) {
+                if (axs_open_orig_setHidden != NULL && axs_open_orig_setHidden != (IMP)1) {
+                    ((void (*)(id, SEL, BOOL))axs_open_orig_setHidden)(
+                        container, @selector(setHidden:), NO);
+                } else {
+                    container.hidden = NO;
+                }
             }
+            if (container.alpha < 1.0) container.alpha = 1.0;
+            preHid = NO;   // never hidden -> stop must not force-hide/reveal
         } @catch (NSException *ignored) { }
         // .265: 正反向都隐藏 item（原生 dock 通道卡）——flip 帧它就出现在
         // dock 位=「浮窗直接弹过去」；中段随粒子落位就位。
@@ -3037,6 +3001,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                       arriveDir:arriveDir
                      perspScale:(toDock ? toFrame.size.width / fromFrame.size.width
                                  : fromFrame.size.width / toFrame.size.width)];
+        driver.realCard = container;   // .271: mount the deposit mask on the REAL view
         objc_setAssociatedObject(container, &axs_dock_flightDriverKey, driver,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
@@ -3051,7 +3016,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // becameVisible 链）。srcShot 已在可见态捕获完毕；飞行由快照层+粒子
         // 独立呈现，stop 时（duration+0.18）在终点揭示真实窗口。
         driver.flightCard = container;
-        driver.hidCard = preHid;   // .260: 已在捕获前隐藏，stop 时负责揭示
+        driver.hidCard = NO;   // .271: container stays visible; mask handles reveal
         if (dockItem != nil) {
             driver.itemCard = dockItem;
             driver.hidItem = YES;   // .265: 两方向都隐藏，stop 兜底揭示

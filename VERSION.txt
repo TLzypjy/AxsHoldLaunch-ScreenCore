@@ -1,3 +1,29 @@
+beautify.271 变更（按逆向机制重构：真 view mask 消散/显现，废弃快照飞散）：
+- 用户明确要求：不是 hook 参考插件，而是逆向其源码算法移植到我们代码，实现一样效果；
+  不要额外 hook / 替换视图 / 模拟动画。
+- 逆向铁证（msOpenParticleAnimation.dylib）：
+  * 机制=CAShapeLayer mask 逐帧 applyPath + dissolveProgress + revealView +
+    priorMask（保存/恢复原 mask），作用在【真实 view】上；粒子只是附着视觉。
+  * ivar 类型 { [13824{float,short}] [96d][96d][96d][144d][144d] ... } =
+    96×144 逐格揭示状态表，印证逐格 mask 显现。
+- .270 根因：让粒子去"沉积成侧窗像素"，喂的是跨进程黑底快照（
+  drawViewHierarchyInRect 抓不到 ScreenCore 远程内容，只画出黑底+本地按键）
+  -> 视频里的巨大黑色楔形/黑圆盖。
+- 改动：
+  1) shader openMode=3：粒子改为纯飞行圆点——未出发/已到达 return 透明，
+     飞行中彩色圆点直飞；不再采样 windowImage 快照（黑楔形根源）。
+  2) AXSDockFlightDriver 重写为【真 view mask】：installLayers 把逐格 bitmap
+     mask 挂到真实 container.layer.mask（保存原 mask）；paintRealMask 按
+     arriveDir 逐格把 mask alpha 0->1（目标真 view 显现）；stop 恢复原 mask。
+     目标侧窗/浮窗是真 view，圆角/边框/光晕/侧倾/层级全部原生保留。
+  3) 飞行期 container 保持可见（隐藏的 view 无法被 mask 显现）；dock item 隐藏
+     避免双窗；hidCard=NO，stop 不强制揭示。
+  4) 方向修正：正向 depart=3/arrive=3（右上→左下）；反向 depart=4（左下→右上）
+     / arrive=5（右下→左上）——之前正反向都是 3，是方向错的直接原因。
+- 技术约束（如实标注）：ScreenCore 只有一个 container 且翻转后已在目标位，
+  无法像 TrollOpen（两个独立真 view）那样在源位做真消散；源端消散由粒子圆点
+  表现，目标端为真 view 逐格显现。这是本架构下最接近参考的实现。
+
 beautify.270 变更（补齐参照插件第三段「侧窗逐格显现」双纹理沉积）：
 - 用户反馈 .269：仍不对。明确描述目标效果为三段连续动作：
   ① 浮窗从右上→左下消散；② 粒子飞到侧窗位置；③ 侧窗像呼出浮窗那样

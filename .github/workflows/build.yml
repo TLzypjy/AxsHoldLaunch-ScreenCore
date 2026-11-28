@@ -1,4 +1,4 @@
-name: Build ScreenCore beautify.270 (rootless)
+name: Build ScreenCore beautify.271 (rootless)
 
 on:
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
       - name: Pin Package Version
         run: |
           # The final deliverable version is fixed; do NOT use 5.2.0-run_number.
-          VERSION="2.0.5+beautify.270"
+          VERSION="2.0.5+beautify.271"
           echo "Using version: $VERSION"
           sed -i '' "s/^Version: .*/Version: ${VERSION}/" control
 
@@ -120,7 +120,7 @@ jobs:
           find "$EXTRACT" -name "AxsHoldLaunch.plist" -exec cp {} ./repack/ \;
           ls -la ./repack
 
-      - name: Package 2.0.5+beautify.270 (dpkg-deb)
+      - name: Package 2.0.5+beautify.271 (dpkg-deb)
         env:
           AXS_DYLIB: ${{ github.workspace }}/repack/AxsHoldLaunch.dylib
         run: |
@@ -138,7 +138,7 @@ jobs:
           echo "=== dpkg-deb -I ==="
           dpkg-deb -I "$DEB"
           echo "=== version check ==="
-          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.270"
+          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.271"
           echo "=== package contents ==="
           dpkg-deb -c "$DEB"
           echo "=== bplist check (panel plist/strings) ==="
@@ -630,8 +630,8 @@ jobs:
           grep -Fq "cols = 96; rows = 144;" Hooks/AxsMetalSand.xm || { echo "reference 96x144 grid missing"; exit 1; }
           ! grep -Fq "self.dstView.hidden = YES;" Hooks/AxsDismissEffect.xm || { echo "dst hidden restore still present (window vanishes)"; exit 1; }
           grep -Fq "srcShot = axs_open_cachedCardSnapshotForView(container);" Hooks/AxsDismissEffect.xm || { echo "dock cached float snapshot missing"; exit 1; }
-          grep -Fq "void)paintSrc:(CGFloat)t" Hooks/AxsDismissEffect.xm || { echo "src per-cell mask missing"; exit 1; }
-          grep -Fq "void)paintDst:(CGFloat)t" Hooks/AxsDismissEffect.xm || { echo "dst per-cell mask missing"; exit 1; }
+          grep -Fq "void)paintRealMask:(CGFloat)t" Hooks/AxsDismissEffect.xm || { echo "real-view per-cell mask missing"; exit 1; }
+          grep -Fq "self.realMask.contents = (__bridge id)img;" Hooks/AxsDismissEffect.xm || { echo "real-view mask attach missing"; exit 1; }
           ! grep -Fq "CATransform3DConcat(persp, rot)" Hooks/AxsDismissEffect.xm || { echo "stale R-concat tilt still present"; exit 1; }
           ! grep -Fq "[win.layer addSublayer:self.dstLayer]" Hooks/AxsDismissEffect.xm || { echo "fake snapshot layer still present"; exit 1; }
           ! grep -Fq "for (uint32_t pass = 4u; pass <= 5u; pass++)" Hooks/AxsMetalSand.xm || { echo "old puzzle tile pass still present"; exit 1; }
@@ -682,7 +682,7 @@ jobs:
           grep -Fq "axs_dock_dockedShotCache = nil;" Hooks/AxsDismissEffect.xm || { echo "dockedShot cache clear missing"; exit 1; }
           # .263: no dst assembly layer (particles merge into the REAL windows), no per-frame suppression
           ! grep -Fq "if (!v.hidden) v.hidden = YES;" Hooks/AxsDismissEffect.xm || { echo "stale per-frame suppression still present"; exit 1; }
-          grep -Fq "if (self.dstShot != nil)" Hooks/AxsDismissEffect.xm || { echo "dst layer skip missing"; exit 1; }
+          grep -Fq "driver.realCard = container;" Hooks/AxsDismissEffect.xm || { echo "real-view card wiring missing"; exit 1; }
           # .264: real-pixel dissolve (fresh capture fwd / per-session dockedShot rev) + hide both cards
           grep -Fq ".264: 图源=实时现拍的真实像素" Hooks/AxsDismissEffect.xm || { echo "real-pixel capture comment missing"; exit 1; }
           grep -Fq "UIImage *srcShot = nil;" Hooks/AxsDismissEffect.xm || { echo "directional srcShot missing"; exit 1; }
@@ -715,7 +715,7 @@ jobs:
           # fresh capture catches the mid-pop state -> half-tilted assembly)
           grep -Fq "UIImage *cachedFloat = axs_open_cachedCardSnapshotForView(container);" Hooks/AxsDismissEffect.xm || { echo "reverse cached float dst missing"; exit 1; }
           # .254: reverse arrival follows particle travel (top-right first, no tilt-illusion wedge)
-          grep -Fq "uint32_t arriveDir = 3u;" Hooks/AxsDismissEffect.xm || { echo "reverse arrival direction fix missing"; exit 1; }
+          grep -Fq "uint32_t arriveDir = toDock ? 3u : 5u;" Hooks/AxsDismissEffect.xm || { echo "direction spec missing"; exit 1; }
           grep -Fq "BOOL isDockItem" Hooks/AxsDismissEffect.xm || { echo "dock-item animation swallow missing"; exit 1; }
           ! grep -Fq "container.layer.cornerRadius = axs_dock_dockedRadius;" Hooks/AxsDismissEffect.xm || { echo "container radius mutation still present (poisons glow)"; exit 1; }
           ! grep -Fq "container.layer.cornerRadius = axs_dock_floatRadius;" Hooks/AxsDismissEffect.xm || { echo "container radius restore still present (poisons glow)"; exit 1; }
@@ -728,7 +728,7 @@ jobs:
           # .263: reverse float destination = the native window (no dst assembly)
           # .260: hide-first + cache-sourced flight (no flash, no flip-time capture)
           grep -Fq "BOOL preHid = NO;" Hooks/AxsDismissEffect.xm || { echo "preHid flow missing"; exit 1; }
-          grep -Fq "driver.hidCard = preHid;" Hooks/AxsDismissEffect.xm || { echo "preHid driver wiring missing"; exit 1; }
+          grep -Fq "driver.hidCard = NO;" Hooks/AxsDismissEffect.xm || { echo "real-view visible wiring missing"; exit 1; }
           grep -Fq "(CACurrentMediaTime() - axs_dock_dockedStateAt) > 3.0" Hooks/AxsDismissEffect.xm || { echo "dockedShot +3s timing missing"; exit 1; }          # .258: docked-state deep dump (locate the real visible tilt carrier)
           grep -Fq "static void axs_dock_dumpDockedTree(UIView *root)" Hooks/AxsDismissEffect.xm || { echo "docked tree dump missing"; exit 1; }
           grep -Fq "DOCK DUMP2 begin (dockedStateAt+2s)" Hooks/AxsDismissEffect.xm || { echo "dump trigger log missing"; exit 1; }
@@ -744,10 +744,10 @@ jobs:
           grep -Fq "axs_dockAssemblePlay(container, driver.lastDockedFrame, toF, NO);" Hooks/AxsBeautifyRing.xm || { echo "dock->float trigger missing"; exit 1; }
           grep -Fq "void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame," Hooks/AxsMetalSand.xm || { echo "metal transfer entry missing"; exit 1; }
           grep -Fq "axs_metalDockTransferPlayRet(srcShot, fromFrame, toFrame," Hooks/AxsDismissEffect.xm || { echo "dock transfer metal play missing"; exit 1; }
-          echo "=== beautify.270 dual-texture per-cell deposit ==="
+          echo "=== beautify.271 dual-texture per-cell deposit ==="
           grep -Fq "texture2d<float> windowImage [[texture(1)]]" Hooks/AxsMetalSand.xm || { echo "target window texture missing"; exit 1; }
-          grep -Fq "float4 dst = windowImage.sample(sampleImage, in.uv);" Hooks/AxsMetalSand.xm || { echo "per-cell target deposit missing"; exit 1; }
-          grep -Fq "o3.breakage=docked;" Hooks/AxsMetalSand.xm || { echo "docked cell flag missing"; exit 1; }
+          grep -Fq "if (in.fade < 0.5f) return float4(0.0f);" Hooks/AxsMetalSand.xm || { echo "flight-only grains missing"; exit 1; }
+          grep -Fq "else if (u.time >= arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "grain discard on arrival missing"; exit 1; }
           ! grep -Fq "if (u.time>=arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "arrived grains still discarded"; exit 1; }
           grep -Fq "uint32_t departDir, uint32_t arriveDir, UIImage *dstShot) {" Hooks/AxsMetalSand.xm || { echo "transfer dstShot param missing"; exit 1; }
           grep -Fq "duration, density, departDir, arriveDir, dstShot);" Hooks/AxsDismissEffect.xm || { echo "dstShot not passed from driver"; exit 1; }
@@ -1013,7 +1013,7 @@ jobs:
           echo "=== roothide (hidden-root) variant verification ==="
           RH_DEB=$(find ./packaging/out -name "*roothide*.deb" | head -n 1)
           test -n "$RH_DEB" || { echo "roothide deb missing"; exit 1; }
-          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.270"
+          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.271"
           # roothide bootstrap marker: Sileo installs arm64e directly, but pops
           # the "convert .deb" dialog for plain iphoneos-arm64 (rootless) debs.
           dpkg-deb -f "$RH_DEB" Architecture | grep -qx "iphoneos-arm64e" || { echo "roothide deb must be Architecture iphoneos-arm64e"; exit 1; }
