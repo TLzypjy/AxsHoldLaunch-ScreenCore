@@ -161,8 +161,14 @@ float axsTransferArrive(float2 unit, uint mode, float hf) {\n\
     float o = clamp(0.96*axsTransferOrder(unit, mode) + 0.04*hf, 0.0, 1.0);\n\
     return 0.38 + 0.56*o;\n\
 }\n\
+float2 axsQuadPoint(float2 q0, float2 q1, float2 q2, float2 q3, float2 v) {\n\
+    float2 top = mix(q0, q1, clamp(v.x, 0.0, 1.0));\n\
+    float2 bot = mix(q3, q2, clamp(v.x, 0.0, 1.0));\n\
+    return mix(top, bot, clamp(v.y, 0.0, 1.0));\n\
+}\n\
 vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[instance_id]],\n\
-                              constant DustUniforms& u [[buffer(0)]]) {\n\
+                              constant DustUniforms& u [[buffer(0)]],\n\
+                              constant float2* quadBuf [[buffer(1)]]) {\n\
     const float2 corners[6] = {float2(0,0),float2(1,0),float2(0,1),\n\
                               float2(1,0),float2(1,1),float2(0,1)};\n\
     float2 cell = float2(instanceID % u.columns, instanceID / u.columns);\n\
@@ -289,8 +295,8 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float dep = axsMiniOrder(mx,my,dir)*0.66f;\n\
         float arr = dep + 0.30f;\n\
         float f = clamp((u.time-dep)/0.30f, 0.0f, 1.0f);\n\
-        float2 sp = u.srcOrigin + mid*u.srcSize;\n\
-        float2 ep = u.origin + mid*u.cardSize;\n\
+        float2 sp = axsQuadPoint(quadBuf[0],quadBuf[1],quadBuf[2],quadBuf[3],mid);\n\
+        float2 ep = axsQuadPoint(quadBuf[4],quadBuf[5],quadBuf[6],quadBuf[7],mid);\n\
         float2 sweep = float2((dir==1u||dir==2u)?-1.0f:1.0f, (dir==2u||dir==3u)?-1.0f:1.0f);\n\
         float dist = max(length(ep-sp), 36.0f);\n\
         float2 c1 = sp + (ep-sp)*0.25f;\n\
@@ -300,7 +306,7 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float grain = mix(1.15f, 2.4f, dustHash(float2(mx,my)+float2(79.23)));\n\
         bool flying = (u.time>=dep && u.time<arr);\n\
         float2 pp;\n\
-        if (u.time < dep) pp = u.srcOrigin + mv*u.srcSize;\n\
+        if (u.time < dep) pp = axsQuadPoint(quadBuf[0],quadBuf[1],quadBuf[2],quadBuf[3],mv);\n\
         else if (u.time >= arr) pp = float2(-10000.0f);\n\
         else pp = ctr + (corner-0.5f)*grain;\n\
         DustVertex o3;\n\
@@ -556,6 +562,24 @@ void axs_msd_setTransferConfig(CGRect from, uint32_t departDir, uint32_t arriveD
     sMsdTransferDepartDir = departDir;
     sMsdTransferArriveDir = arriveDir;
 }
+// .279: transfer quads (TL,TR,BR,BL in window points). The dock side is the
+// real tilted container's projected corners; using a plain rect there is why
+// the right half looked less slanted than the steady side window (log120:
+// real container m11=0.281 m14=-0.0003 m34=-0.0014, tilt=-31.2 deg).
+static float sMsdTransferSrcQuad[4][2] = {{0,0},{1,0},{1,1},{0,1}};
+static float sMsdTransferDstQuad[4][2] = {{0,0},{1,0},{1,1},{0,1}};
+static BOOL sMsdTransferQuadValid = NO;
+void axs_msd_setTransferQuads(const CGPoint src[4], const CGPoint dst[4]);
+void axs_msd_setTransferQuads(const CGPoint src[4], const CGPoint dst[4]) {
+    if (src == NULL || dst == NULL) return;
+    for (int i = 0; i < 4; i++) {
+        sMsdTransferSrcQuad[i][0] = (float)src[i].x;
+        sMsdTransferSrcQuad[i][1] = (float)src[i].y;
+        sMsdTransferDstQuad[i][0] = (float)dst[i].x;
+        sMsdTransferDstQuad[i][1] = (float)dst[i].y;
+    }
+    sMsdTransferQuadValid = YES;
+}
 static BOOL sMsdTried = NO;
 
 static NSString *sMsdFailReason = nil;   // .114: survives log rotation
@@ -664,7 +688,12 @@ static __weak AXSMetalSandRenderer *sMsdActiveOpenRenderer = nil;
 
 static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
 
-@implementation AXSMetalSandRenderer
+@implementation AXSMetalSandRenderer {
+    // .279: transfer quads bound as a separate vertex buffer (TL,TR,BR,BL
+    // source then destination). Separate buffer avoids any MSL/C struct
+    // alignment drift in the existing uniform block.
+    float _quadBuf[8][2];
+}
 
 - (BOOL)startWithTexture:(id<MTLTexture>)tex
                   frame:(CGRect)frame
@@ -705,6 +734,26 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
     u.srcSize[1] = (float)sMsdTransferFrom.size.height;
     u.departDir = sMsdTransferDepartDir;
     u.arriveDir = sMsdTransferArriveDir;
+    // .279: separate quad buffer; defaults are the source/target rects until
+    // the dock transfer overrides them with the real container's corners.
+    {
+        CGRect sr = sMsdTransferFrom;
+        CGRect dr = frame;
+        float sq[4][2] = {{ (float)CGRectGetMinX(sr), (float)CGRectGetMinY(sr) },
+                          { (float)CGRectGetMaxX(sr), (float)CGRectGetMinY(sr) },
+                          { (float)CGRectGetMaxX(sr), (float)CGRectGetMaxY(sr) },
+                          { (float)CGRectGetMinX(sr), (float)CGRectGetMaxY(sr) }};
+        float dq[4][2] = {{ (float)CGRectGetMinX(dr), (float)CGRectGetMinY(dr) },
+                          { (float)CGRectGetMaxX(dr), (float)CGRectGetMinY(dr) },
+                          { (float)CGRectGetMaxX(dr), (float)CGRectGetMaxY(dr) },
+                          { (float)CGRectGetMinX(dr), (float)CGRectGetMaxY(dr) }};
+        for (int qi = 0; qi < 4; qi++) {
+            for (int qc = 0; qc < 2; qc++) {
+                _quadBuf[qi][qc] = sMsdTransferQuadValid ? sMsdTransferSrcQuad[qi][qc] : sq[qi][qc];
+                _quadBuf[qi + 4][qc] = sMsdTransferQuadValid ? sMsdTransferDstQuad[qi][qc] : dq[qi][qc];
+            }
+        }
+    }
     // Grid = per-style base resolution scaled by the density slider.
     // Style 8 (sand) and open mode use the reference plugin's particle-count
     // model (14000 * density distributed by card aspect); the 8 grid styles
@@ -828,6 +877,7 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
     // the flying edge-sand grains (openMode=3) -- no tiled quad carpeting that
     // read as a puzzle. openMode 4/5 shader branches are kept for reference.
     [enc setVertexBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
+    [enc setVertexBytes:_quadBuf length:sizeof(_quadBuf) atIndex:1];
     // .156: the open fragment reads u.seed/u.time for the sparkle phase;
     // without this binding the whole shader failed to compile and BOTH
     // open and dissolve fell back to "no effect".
@@ -843,6 +893,7 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
         uint32_t savedOpen = _u.openMode;
         _u.openMode = 2u;
         [enc setVertexBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
+        [enc setVertexBytes:_quadBuf length:sizeof(_quadBuf) atIndex:1];
         [enc setFragmentBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle
                 vertexStart:0 vertexCount:6

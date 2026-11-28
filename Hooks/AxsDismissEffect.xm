@@ -38,6 +38,9 @@ void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFra
                                    CGFloat duration, CGFloat density,
                                    uint32_t departDir, uint32_t arriveDir, UIImage *dstShot);
 void axs_msd_setTransferConfig(CGRect from, uint32_t departDir, uint32_t arriveDir);
+// .279: projected TL,TR,BR,BL quads for the transfer source/destination.
+// The dock side must use the REAL tilted container corners, not its AABB.
+void axs_msd_setTransferQuads(const CGPoint src[4], const CGPoint dst[4]);
 // .273: ring/glow reveal progress (implemented in AxsBeautifyRing.xm)
 extern void axs_ring_setFlightReveal(CGFloat progress);
 extern void axs_ring_clearFlightReveal(void);
@@ -2727,6 +2730,37 @@ void axs_dock_enforceDockedItemTilt(void) {
     } @catch (NSException *ignored) { }
 }
 
+// .279: log120 DUMP2 实锤——真实侧窗的 container 已经是 m11=0.281 /
+// m14=-0.0003 / m34=-0.0014（tilt=-31.2°）的梯形，而粒子层仍用 AABB 矩形，
+// 于是"右半边角度小一点"。把真实 container 的四个 bounds 角投影到 window，
+// 作为 Metal transfer 的源/目标四边形，粒子与真实侧窗共用同一透视。
+static CGPoint axs_dock_lastDockedQuad[4];
+static BOOL axs_dock_lastDockedQuadValid = NO;
+static void axs_dock_fillRectQuad(CGRect r, CGPoint q[4]) {
+    q[0] = CGPointMake(CGRectGetMinX(r), CGRectGetMinY(r));
+    q[1] = CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r));
+    q[2] = CGPointMake(CGRectGetMaxX(r), CGRectGetMaxY(r));
+    q[3] = CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r));
+}
+static void axs_dock_projectContainerQuad(UIView *v, CGPoint q[4]) {
+    CGRect b = (v != nil) ? v.bounds : CGRectZero;
+    CGPoint local[4] = {
+        CGPointMake(CGRectGetMinX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMaxY(b)),
+        CGPointMake(CGRectGetMinX(b), CGRectGetMaxY(b)),
+    };
+    UIWindow *win = v.window;
+    if (win == nil) {
+        axs_dock_fillRectQuad(b, q);
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        @try { q[i] = [v convertPoint:local[i] toView:win]; }
+        @catch (NSException *ignored) { q[i] = local[i]; }
+    }
+}
+
 // container : SCFloatingContainerView（真浮窗容器）
 // fromFrame : 消散源矩形（window 坐标）——浮窗或侧窗
 // toFrame   : 聚合目标矩形（window 坐标）
@@ -2974,6 +3008,24 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                     : ((floatShot != nil) ? floatShot : srcShot);
         }
         axs_ring_forceTiltSync();   // 恢复 ring 正常运转（suppress 不残留）
+        // .279: 正向目标 / 反向源 = 真实侧窗的投影四角（不是 AABB）；
+        // 浮窗侧保持轴对齐矩形。缓存供反向消散复用（反向翻转时 container
+        // 已是浮窗目标位，投影只能得到浮窗矩形）。
+        CGPoint srcQuad[4] = {0}, dstQuad[4] = {0};
+        if (toDock) {
+            axs_dock_fillRectQuad(fromFrame, srcQuad);
+            axs_dock_projectContainerQuad(container, dstQuad);
+            for (int qi = 0; qi < 4; qi++) axs_dock_lastDockedQuad[qi] = dstQuad[qi];
+            axs_dock_lastDockedQuadValid = YES;
+        } else {
+            if (axs_dock_lastDockedQuadValid) {
+                for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_lastDockedQuad[qi];
+            } else {
+                axs_dock_fillRectQuad(fromFrame, srcQuad);
+            }
+            axs_dock_fillRectQuad(toFrame, dstQuad);
+        }
+        axs_msd_setTransferQuads(srcQuad, dstQuad);
         void *renderer = axs_metalDockTransferPlayRet(srcShot, fromFrame, toFrame,
                                                       duration, density, departDir, arriveDir, dstShot);
         if (renderer == nil) {
@@ -3038,6 +3090,13 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    NSStringFromCGRect(fromFrame), NSStringFromCGRect(toFrame),
                    toDock ? 1 : 0, departDir, arriveDir, duration, density,
                    srcCorner, dstCorner);
+        axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
+                   @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d",
+                   srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
+                   srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
+                   dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
+                   dstQuad[2].x, dstQuad[2].y, dstQuad[3].x, dstQuad[3].y,
+                   axs_dock_lastDockedQuadValid ? 1 : 0);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,

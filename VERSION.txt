@@ -1,3 +1,25 @@
+beautify.279 变更（修转场侧窗右半边侧倾比稳态小：粒子层改用真实侧窗投影四边形）：
+- 用户 sc-dismiss-effect(120).log + 视频实证：正向聚合/反向消散时侧窗右侧
+  斜度比真实侧窗小一点。日志铁证：
+  DOCK ENFORCE tilt=-31.2（滑条 12°×2.6）；DUMP2 真实 container
+  m11=0.281 / m14=-0.0003 / m34=-0.0014，即已被复合成透视梯形；
+  而 Metal transfer（openMode=3）仍按 srcOrigin/srcSize 与 origin/cardSize
+  两个轴对齐矩形放粒子，只有真窗 mask 揭示的那部分是梯形 → 右半边偏平。
+- 根因：.271 用真 view mask 替换快照层后，旧 srcTiltRad/dstTiltRad 写入
+  srcLayer/dstLayer 的代码被删除，但调用参数与注释还留着；飞行层实际上
+  完全没有侧倾，注释声称「飞行层恒定 dockTilt」是错的。
+- 修复：
+  ① AxsMetalSand：DustUniforms 增开独立 vertex buffer(1) 传 8 个 float2
+     （源 TL/TR/BR/BL + 目标 TL/TR/BR/BL）；shader 的 axsQuadPoint 双线性
+     插值把每个粒子的起点/终点/未出发像素映射到真实四边形。独立 buffer
+     避免改动旧 uniform 块的 MSL/C 对齐。
+  ② AxsDismissEffect：正向以 [container convertPoint:toView:win] 把真实
+     container.bounds 四角投影为给 Metal 的 dst quad，并缓存；反向用缓存
+     的侧窗 quad 作为消散源，浮窗侧仍是轴对齐矩形。新增 DOCK FLIGHT quad
+     日志逐次打印四角，便于下次直接核对。
+  ③ 真窗 mask、方向时钟、光晕抑制、docked 驱动的宿主 tilt 全部不动。
+- CI/本地静态断言：锁住 quad buffer / axsQuadPoint / 投影 / handoff / 绑定。
+
 beautify.278 变更（撤销 .277 flightTiltHold：浮窗全程正面、侧窗侧倾恒定跟真实侧窗一致）：
 - 用户新视频+明确要求：「转场期间侧倾角度还是对不上；浮窗聚合的时候不应该
   有侧倾角度，你这版把大浮窗也加上了侧倾角度；侧窗应该是不管聚合还是消散，
