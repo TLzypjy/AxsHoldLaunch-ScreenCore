@@ -1397,6 +1397,12 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
     }
     BOOL ringAllowed = axs_ring_ringAllowedFor(docked, container);
     BOOL glowAllowed = axs_ring_glowAllowedFor(docked, container);
+    // .275: 贴边态翻转的首帧，applyTilt 尚未触发粒子转场、flightReveal 仍是 -1。
+    // 若此刻按常规 glowAllowed 提交光晕，点击侧窗→浮窗时会先闪一圈光晕再开始
+    // 转场。翻转首帧先把光晕压住；真正转场由 applyTilt 在同帧稍后触发，其后
+    // flightReveal>=0 接管压制。若转场被 guard 拦下未触发，下一帧本标志即消失，
+    // 光晕按常规规则恢复，不会永久隐藏。
+    BOOL dockFlipFrame = (docked != driver.lastIsDocked);
     BOOL visChanged = (docked != driver.lastIsDocked)
                    || (ringAllowed != driver.lastRingAllowed)
                    || (glowAllowed != driver.lastGlowAllowed);
@@ -1428,13 +1434,15 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
     // 缓存（.42 的 geomChanged 早退曾使隐藏后 hidden=NO 无法恢复）。applyGlow
     // 仍会按 range/brightness 做二次拦截，两者一致；glowAllowed=NO（含 master
     // OFF 的侧贴小窗）强制隐藏，恢复时同帧设回（指令 三.6/六.3/六.4）
+    // .275: suppress the halo on the docked-flip frame too (see dockFlipFrame).
+    BOOL haloAllowed = glowAllowed && !dockFlipFrame;
     if (driver.glowInner != nil) {
-        driver.glowInner.hidden = !glowAllowed;
-        driver.glowInner.opacity = glowAllowed ? 1.0 : 0.0;
+        driver.glowInner.hidden = !haloAllowed;
+        driver.glowInner.opacity = haloAllowed ? 1.0 : 0.0;
     }
     if (driver.glowOuter != nil) {
-        driver.glowOuter.hidden = !glowAllowed;
-        driver.glowOuter.opacity = glowAllowed ? 1.0 : 0.0;
+        driver.glowOuter.hidden = !haloAllowed;
+        driver.glowOuter.opacity = haloAllowed ? 1.0 : 0.0;
     }
     // .274: ring/gradient/shape still follow the reveal front, but the halo
     // is suppressed for the whole flight. It only comes back after

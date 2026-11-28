@@ -1,3 +1,17 @@
+beautify.275 变更（点击侧窗→浮窗首帧光晕闪一下）：
+- 用户真机视频+截图：点击侧窗转浮窗的瞬间，浮窗四周光晕先闪一下再开始
+  转场。.274 已压制转场全程，但漏掉 docked 翻转的首帧。
+- 根因（时序）：syncDriver2 每帧先在 1432 按常规 glowAllowed 提交光晕
+  hidden/opacity、1464 commit；到 1471 的 applyTilt 才检测 dockFlipped
+  并触发 axs_dockAssemblePlay→setFlightReveal。翻转首帧 flightReveal 仍
+  是 -1（上一轮 stop 已 clear），于是光晕按常规规则先显示一帧。
+- 修复：在 glowAllowed 之后算 dockFlipFrame=(docked!=lastIsDocked)；
+  可见性提交用 haloAllowed=glowAllowed && !dockFlipFrame 驱动 glow。
+  翻转首帧即压住光晕；转场由同帧 applyTilt 触发，其后 flightReveal>=0
+  接管压制。若转场被 guard 拦下未触发，下一帧 dockFlipFrame 自动消失，
+  光晕按常规恢复，不会永久隐藏。
+- CI 新增 4 条断言；版本升至 .275。
+
 beautify.274 变更（转场全程不显示光晕，完成后才显示）：
 - 用户真机视频逐帧：显现阶段窗口四周紫色光晕跟着一起长出来（f0136-f0194
   反向显现浮窗时四周光晕随 reveal 同步可见；正向消散段光晕仍挂在源浮窗）。
