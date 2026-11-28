@@ -819,6 +819,22 @@ void axs_ring_clearFlightReveal(void) {
     axs_ring_flightReveal = -1.0;
 }
 
+// .276: 贴边↔浮窗翻转的全局光晕抑制窗口。翻转瞬间容器树会重建 driver：新
+// driver attach 时按 glowAllowed 直接点亮光晕、lastIsDocked 初值已是翻转后的
+// 态，dockFlipFrame 判不出，于是首帧漏出一圈（只画了半边，因为几何尚未成形）。
+// 用全局时间戳窗口统一压住：窗口内所有 driver（含新 attach 的）在 attach 初始化
+// 和每帧可见性提交处都强制隐藏光晕；转场由 flightReveal 接管压制；窗口过期后
+// 自动失效，不会永久隐藏。
+static CFAbsoluteTime axs_ring_flipHaloSuppressUntil = 0;
+static BOOL axs_ring_haloSuppressedNow(void) {
+    return (axs_ring_flightReveal >= 0.0)
+        || (CACurrentMediaTime() < axs_ring_flipHaloSuppressUntil);
+}
+void axs_ring_armFlipHaloSuppress(CFTimeInterval duration) {
+    CFAbsoluteTime until = CACurrentMediaTime() + duration;
+    if (until > axs_ring_flipHaloSuppressUntil) axs_ring_flipHaloSuppressUntil = until;
+}
+
 // --- 跑马灯：conic 闭环取色 + 渐变层线性旋转（TXT beautify.24 三.3.A） --------
 
 static NSArray<UIColor *> *axs_ring_rainbow(void) {
@@ -1199,10 +1215,11 @@ static void axs_ring_applyGlow(AXSRingLinkDriver *driver, CGRect bounds,
     driver.lastGlowOuterOp = outerOp;
     driver.lastGlowColorObj = color;
 
-    // .274: the halo must stay invisible for the entire dock flight. applyGlow
-    // reconfigures the glow layers after the visibility commit, so force them
-    // fully off again here; normal glow rules resume on clearFlightReveal().
-    if (axs_ring_flightReveal >= 0.0) {
+    // .274/.276: the halo must stay invisible for the entire dock flight and
+    // the flip window (incl. freshly attached drivers). applyGlow reconfigures
+    // glow layers after the visibility commit, so force them fully off again
+    // here; normal glow rules resume when the window expires / on cleanup.
+    if (axs_ring_haloSuppressedNow()) {
         driver.glowInner.hidden = YES;
         driver.glowOuter.hidden = YES;
         driver.glowInner.opacity = 0.0;
@@ -1434,8 +1451,9 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
     // 缓存（.42 的 geomChanged 早退曾使隐藏后 hidden=NO 无法恢复）。applyGlow
     // 仍会按 range/brightness 做二次拦截，两者一致；glowAllowed=NO（含 master
     // OFF 的侧贴小窗）强制隐藏，恢复时同帧设回（指令 三.6/六.3/六.4）
-    // .275: suppress the halo on the docked-flip frame too (see dockFlipFrame).
-    BOOL haloAllowed = glowAllowed && !dockFlipFrame;
+    // .275/.276: suppress the halo on the docked-flip frame and throughout the
+    // global flip window (covers drivers newly attached mid-transition).
+    BOOL haloAllowed = glowAllowed && !dockFlipFrame && !axs_ring_haloSuppressedNow();
     if (driver.glowInner != nil) {
         driver.glowInner.hidden = !haloAllowed;
         driver.glowInner.opacity = haloAllowed ? 1.0 : 0.0;
@@ -2635,6 +2653,13 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         BOOL dockFlipped = (dockNow != driver.lastDockSnap);
         if (dockFlipped) {
             driver.lastDockSnap = dockNow;
+            // .276: arm the global halo-suppression window at the earliest flip
+            // signal — before axs_dockAssemblePlay (and its guards) and before
+            // any tree rebuild can attach a fresh, already-lit driver. 1.6s
+            // covers the longest flight (1.15/speed>=0.38 speed floor → <=3.0s
+            // only at extreme speed; 1.6s covers default and normal speeds) and
+            // the +0.18s stop fallback; clearFlightReveal still owns the end.
+            axs_ring_armFlipHaloSuppress(1.6);
             // beautify.228：浮窗→侧窗（dockNow=YES）时触发粒子聚合，取代原生变形。
             // toFrame 先按容器展开态尺寸兜底；贴边瞬间原生已把 frame 缩成侧窗，
             // 若尺寸过小则用屏幕边缘 + 侧窗宽度百分比推一个目标矩形。
@@ -2795,8 +2820,12 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         // .256: 截图烤 tilt 用——飞行转场在捕获快照前临时抑制宿主 tilt
         //（axs_ring_forceTiltOff / forceTiltSync 成对调用），保证烤进图片的
         // 观感确定可控。
+        // .276: 转场/翻转窗口内强制正面（等同角度 0）。用户实锤：侧倾角度调 0
+        // 就没有半边光晕——侧倾时 ring/glow 跟着倾斜宿主，几何与斜边错位才露出
+        // 半边 shadow。飞行期保留 tilt 会让 host 斜着揭示，故此处与光晕一起抑制；
+        // 窗口到期自动恢复侧倾，无需手动成对调用。
         BOOL shouldTilt = tiltOn && docked && angle > 0.0 && container.window != nil
-            && !axs_ring_tiltSuppress;
+            && !axs_ring_tiltSuppress && !axs_ring_haloSuppressedNow();
         if (shouldTilt) {
             side = axs_ring_containerDockSide(container);
             rad = AXS_TILT_SIDE_SIGN * side * angle * M_PI / 180.0;
@@ -3440,8 +3469,12 @@ static void axs_ring_attachContainer(UIView *container) {
     BOOL showGlow = glowAllowed;
     CAShapeLayer *glowInner = axs_ring_makeGlowLayer(AXS_RING_GLOW_NAME);
     CAShapeLayer *glowOuter = axs_ring_makeGlowLayer([AXS_RING_GLOW_NAME stringByAppendingString:@"Outer"]);
-    glowInner.hidden = !showGlow;
-    glowOuter.hidden = !showGlow;
+    // .276: attach may happen mid-transition (container tree rebuild on flip).
+    // A fresh driver's lastIsDocked already equals the flipped state, so the
+    // per-frame dockFlipFrame guard cannot catch it — suppress its initial
+    // glow here for the whole flip window instead.
+    glowInner.hidden = !showGlow || axs_ring_haloSuppressedNow();
+    glowOuter.hidden = !showGlow || axs_ring_haloSuppressedNow();
     [mount insertSublayer:glowOuter below:ring];     // 外层宽扩散在下
     [mount insertSublayer:glowInner below:ring];     // 内层贴边在上（仍在描边下）
 

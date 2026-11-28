@@ -1,3 +1,22 @@
+beautify.276 变更（半边光晕根因=侧倾，转场期强制正面）：
+- 用户新视频+实锤：「侧倾角度调为 0 就不会有」。f0167 附近浮窗带侧倾，
+  右上/边缘露出一条斜向光晕描边，f0180 转正后消失。
+- 根因：.256 快照期 forceTiltOff→forceTiltSync 在飞行开始前就恢复了 tilt
+  （AxsDismissEffect.xm:2976）。整个粒子飞行+揭示期间宿主带侧倾，ring/glow
+  挂在倾斜宿主的 mountLayer 上，其 bounds/path 按未变换 frame 算（.95），
+  与斜边错位 → 光晕只露出半边/一条斜边。这不是 glow 提交时机问题，之前
+  几版压 opacity 治标不治本。
+- 修复：新增全局抑制窗口 axs_ring_flipHaloSuppressUntil（dockFlipped 首帧
+  arm 1.6s，flightReveal>=0 期间持续），统一谓词 axs_ring_haloSuppressedNow：
+  ① applyTilt 的 shouldTilt 加入 !haloSuppressedNow → 转场期宿主强制回
+     nativeBase（等同角度 0），窗口到期自动恢复侧倾，不动 forceTilt 成对逻辑；
+  ② 每帧 glow 可见性、applyGlow 末尾、新 attach 初始化都用该谓词压制，
+     覆盖中途重建的 driver（旧版 dockFlipFrame 判不出新 driver）。
+- 效果：转场全程窗口正面、光晕不露半边；揭示完成后窗口过期，侧倾与光晕
+  一起按常规规则回来。CI 新增 7 条断言 + 改 1 条 stale；版本升至 .276。
+- 注意：forceTiltOff/Sync 的快照期成对逻辑保持不变（2976 的 Sync 仍保留），
+  飞行期的正面由 haloSuppressedNow 独立门控，两者不冲突。
+
 beautify.275 变更（点击侧窗→浮窗首帧光晕闪一下）：
 - 用户真机视频+截图：点击侧窗转浮窗的瞬间，浮窗四周光晕先闪一下再开始
   转场。.274 已压制转场全程，但漏掉 docked 翻转的首帧。
