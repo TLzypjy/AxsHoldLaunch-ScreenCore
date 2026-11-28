@@ -1,3 +1,21 @@
+beautify.269 变更（反编译参照插件 DustMiniPipeline，浮窗↔侧窗动画逐行复刻）：
+- 用户反馈 .268：仍不对；明确要求精准识别参照插件 msOpenParticleAnimation 里的
+  浮窗转侧窗 / 侧窗转浮窗动画（「那个插件里面有很多动画」）。
+- 取证：从 msOpenParticleAnimation.dylib 解出 8 套 MSL shader 源码，定位到
+  MiniSession 专用的 DustMiniPipeline（96x144 抖动网格、miniOrder dir 0..3、
+  departure=order*0.66、flight=0.30、三次贝塞尔直飞、飞行中彩色圆点、到达即
+  丢弃、真窗 cleanup 揭示）——用户确认视频里的粒子形态=此管线的「小圆点彩色
+  闪光直飞」。对照发现我们改到 .268 的 openMode 3 是完全不同的算法：漂移场+
+  随机落点+二次贝塞尔+CPU 灰白 bitmap mask 双层假卡，正是灰白扇形/假卡叠加/
+  粒子非真像素的总根源。
+- 修复：a) openMode 3 vertex/fragment 逐行复刻 DustMiniPipeline：96x144 网格、
+  axsMiniX/Y 抖动坐标、axsMiniOrder(dir=1 右上→左下)、dep=order*0.66、flight=0.30、
+  (sp→c1=0.25→c2=末端切向→ep) 三次贝塞尔、未出发/到达显示原像素、飞行中
+  particleStyle 彩色圆点(青蓝紫粉橙+sparkle+glint)；b) CPU srcLayer/dstLayer
+  的灰白 bitmap mask 层不再挂载——真像素由粒子本身承担，真窗 stop 揭示；
+  c) 网格固定 96x144，dir 统一 1。
+- 保持：ENFORCE 飞行让位、反向缓存终点图、item 吞窗飞行窗口、等比圆角。
+
 beautify.268 变更（反向终点图换缓存浮窗快照 + item 吞窗缩到飞行窗口）：
 - 用户反馈 .267：a) 侧窗会闪一下；b) 浮窗聚合出来一半侧倾一半正面。
 - 取证（log119+视频逐帧）：a) 反向点击侧窗时 App 的还原弹簧（opacity/position/

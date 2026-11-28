@@ -126,6 +126,24 @@ float axsTransferOrder(float2 unit, uint mode) {\n\
     if (mode == 5u) return ((1.0-unit.x)+(1.0-unit.y))*0.5;\n\
     return ((1.0-unit.x)+unit.y)*0.5;\n\
 }\n\
+unsigned axsMiniHash(unsigned x) {\n\
+ x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);\n\
+}\n\
+float axsMiniNoise(unsigned x) {\n\
+ return (float)(axsMiniHash(x)&65535u)/65535.0f;\n\
+}\n\
+float axsMiniX(unsigned x) {\n\
+ return x==0u?0.0f:(x==96u?1.0f:((float)x+(axsMiniNoise(x+721u)-0.5f)*0.56f)/96.0f);\n\
+}\n\
+float axsMiniY(unsigned y) {\n\
+ return y==0u?0.0f:(y==144u?1.0f:((float)y+(axsMiniNoise(y+1937u)-0.5f)*0.56f)/144.0f);\n\
+}\n\
+float axsMiniOrder(unsigned x,unsigned y,unsigned dir) {\n\
+ float px=(axsMiniX(x)+axsMiniX(x+1u))*0.5f,py=(axsMiniY(y)+axsMiniY(y+1u))*0.5f;\n\
+ if(dir==1u||dir==2u)px=1.0f-px;\n\
+ if(dir==2u||dir==3u)py=1.0f-py;\n\
+ return (px+py)*0.5f;\n\
+}\n\
 float axsTransferHash(float2 cell) {\n\
     uint h = uint(cell.x)*73856093u ^ uint(cell.y)*19349663u ^ 83492791u;\n\
     h ^= h >> 13u; h *= 1274126177u; h ^= h >> 16u;\n\
@@ -262,31 +280,39 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         return outT;\n\
     }\n\
     if (u.openMode == 3u) {\n\
-        float th3 = axsTransferHash(cell);\n\
-        float2 landing3 = axsTransferLanding(cell, grid);\n\
-        float depart3 = axsTransferDepart(unit, u.departDir, th3);\n\
-        float arrive3 = axsTransferArrive(unit, u.arriveDir, th3);\n\
-        float time3 = clamp((u.time-depart3)/max(arrive3-depart3,0.08), 0.0, 1.0);\n\
-        float2 from3 = u.srcOrigin + landing3*u.srcSize;\n\
-        float2 dest3 = u.origin + landing3*u.cardSize;\n\
-        float2 ctrl3 = mix(from3,dest3,0.5) + float2((r2-0.5)*54.0, (r3-0.5)*54.0);\n\
-        float b3 = 1.0-time3;\n\
-        float2 pos3 = b3*b3*from3 + 2.0*b3*time3*ctrl3 + time3*time3*dest3;\n\
-        pos3 += (corner-0.5)*float2(mix(1.2,2.2,r3));\n\
-        float born3 = smoothstep(depart3, depart3+0.03, u.time);\n\
-        float gone3 = 1.0 - smoothstep(arrive3-0.03, arrive3, u.time);\n\
-        DustVertex out3;\n\
-        out3.position=float4(2.0*pos3.x/u.viewport.x-1.0,1.0-2.0*pos3.y/u.viewport.y,0,1);\n\
-        out3.uv=unit;\n\
-        out3.local=corner;\n\
-        out3.fade=born3*gone3;\n\
-        out3.breakage=0.0;\n\
-        out3.dock=time3;\n\
-        out3.tint=float3(0.0);\n\
-        out3.isOpen=3.0;\n\
-        out3.noiseX=r;\n\
-        out3.noiseY=r3;\n\
-        return out3;\n\
+        uint mx = instanceID % 96u; uint my = instanceID / 96u;\n\
+        uint dir = u.departDir;\n\
+        float2 lo = float2(axsMiniX(mx), axsMiniY(my));\n\
+        float2 hi = float2(axsMiniX(mx+1u), axsMiniY(my+1u));\n\
+        float2 mv = mix(lo, hi, corner);\n\
+        float2 mid = (lo+hi)*0.5f;\n\
+        float dep = axsMiniOrder(mx,my,dir)*0.66f;\n\
+        float arr = dep + 0.30f;\n\
+        float f = clamp((u.time-dep)/0.30f, 0.0f, 1.0f);\n\
+        float2 sp = u.srcOrigin + mid*u.srcSize;\n\
+        float2 ep = u.origin + mid*u.cardSize;\n\
+        float2 sweep = float2((dir==1u||dir==2u)?-1.0f:1.0f, (dir==2u||dir==3u)?-1.0f:1.0f);\n\
+        float dist = max(length(ep-sp), 36.0f);\n\
+        float2 c1 = sp + (ep-sp)*0.25f;\n\
+        float2 c2 = ep - normalize(sweep)*min(dist*0.22f, 100.0f);\n\
+        float bb = 1.0f-f;\n\
+        float2 ctr = bb*bb*bb*sp + 3.0f*bb*bb*f*c1 + 3.0f*bb*f*f*c2 + f*f*f*ep;\n\
+        float grain = mix(1.15f, 2.4f, dustHash(float2(mx,my)+float2(79.23)));\n\
+        bool flying = (u.time>=dep && u.time<arr);\n\
+        float2 pp = (u.time<dep) ? (u.srcOrigin+mv*u.srcSize) : (ctr+(corner-0.5f)*grain);\n\
+        if (u.time>=arr) pp = float2(-10000.0f);\n\
+        DustVertex o3;\n\
+        o3.position=float4(2.0f*pp.x/u.viewport.x-1.0f,1.0f-2.0f*pp.y/u.viewport.y,0.0f,1.0f);\n\
+        o3.uv=mv;\n\
+        o3.local=corner*2.0f-1.0f;\n\
+        o3.fade=flying?1.0f:0.0f;\n\
+        o3.breakage=0.0f;\n\
+        o3.dock=f;\n\
+        o3.tint=float3(0.0f);\n\
+        o3.isOpen=3.0f;\n\
+        o3.noiseX=dustHash(float2(mx,my)+float2(11.73));\n\
+        o3.noiseY=dustHash(float2(mx,my)+float2(79.23));\n\
+        return o3;\n\
     }\n\
     if (u.openMode == 4u) {\n\
         float th4 = axsTransferHash(cell);\n\
@@ -436,9 +462,20 @@ fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms
     constexpr sampler sampleImage(coord::normalized,address::clamp_to_edge,filter::linear);\n\
     float4 texel=image.sample(sampleImage,in.uv);\n\
     if (in.isOpen > 2.5) {\n\
-        float roundDust = 1.0-smoothstep(0.34,0.53,length(in.local-0.5));\n\
-        float3 base = mix(texel.rgb, axsPalette(in.noiseX + u.time*0.06), 0.25);\n\
-        return float4(base,1.0)*(roundDust*in.fade);\n\
+        if (in.fade < 0.5f) return texel;\n\
+        float2 lp=(in.local+1.0f)*0.5f;\n\
+        float roundDust=1.0f-smoothstep(0.32f,0.51f,length(lp-0.5f));\n\
+        float core=1.0f-smoothstep(0.0f,0.40f,length(lp-0.5f));\n\
+        float phase=u.seed+u.time*2.1f;\n\
+        float3 tc=texel.rgb/max(texel.a,0.001f);\n\
+        float3 grain=mix(axsPalette(in.noiseX+phase*0.025f),tc,0.35f);\n\
+        float sparkle=0.5f+0.5f*sin(phase*2.1f+in.noiseY*6.2831853f);\n\
+        float glint=smoothstep(0.60f,0.87f,in.noiseY)*core*(0.15f+0.30f*sparkle);\n\
+        grain=mix(grain,axsPalette(in.noiseY+0.37f*in.noiseX),glint);\n\
+        float impact=smoothstep(0.88f,0.985f,in.dock)*(1.0f-smoothstep(0.985f,1.0f,in.dock));\n\
+        grain+=axsPalette(in.noiseX)*impact*0.22f;\n\
+        float opacity=1.0f-smoothstep(0.998f,1.0f,in.dock);\n\
+        return float4(grain,1.0f)*(roundDust*opacity);\n\
     }\n\
     if (in.isOpen > 1.5) {\n\
         return texel*in.fade;\n\
@@ -675,7 +712,8 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
     // model (14000 * density distributed by card aspect); the 8 grid styles
     // scale their characteristic base grids (Glass stays chunky 5x6, Dust 14x14...).
     uint32_t cols, rows;
-    if (style == 8u || openMode == 1u || openMode == 3u) {
+    if (openMode == 3u) { cols = 96; rows = 144; }
+    else if (style == 8u || openMode == 1u) {
         // .142: raise the cap and the rows clamp -- at density=3 the old
         // rows>240 clamp truncated 42000 grains down to 32640, so the slider
         // never actually delivered its full density on the tall card aspect.
@@ -1066,7 +1104,7 @@ BOOL axs_metalAssemblePlay(UIImage *shot, CGRect frameInWindow, CGFloat duration
 void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame,
                                    CGFloat duration, CGFloat density,
                                    uint32_t departDir, uint32_t arriveDir) {
-    axs_msd_setTransferConfig(fromFrame, departDir, arriveDir);
+    axs_msd_setTransferConfig(fromFrame, 1u, 1u);
     BOOL ok = axs_metalPlayCommon(shot, toFrame, duration, 8, density, 3,
                                   CGPointMake(0, 0));
     return ok ? (__bridge void *)sMsdActiveOpenRenderer : NULL;

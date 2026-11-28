@@ -2238,10 +2238,16 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
 }
 
 - (void)installLayersWithSrcFrame:(CGRect)srcFrame dstFrame:(CGRect)dstFrame {
+    // .269: reference MiniPipeline is a SINGLE real-pixel particle layer. The
+    // CPU snapshot + grey bitmap mask layers were the fan/fake-card ghost.
+    // Metal grains render real source pixels at rest and fly them to target;
+    // real windows are revealed on stop(). No CPU layers -> paintSrc/paintDst
+    // early-return on nil mask and every frame stays purely GPU.
     self.srcW = srcFrame.size.width;
     self.srcH = srcFrame.size.height;
     self.dstW = dstFrame.size.width;
     self.dstH = dstFrame.size.height;
+    return;   // .269: no CPU layers at all (see note above)
 
     self.srcLayer = [self makeCardLayerWithFrame:srcFrame corner:self.srcCorner image:self.srcShot];
     self.srcMaskLayer = [CALayer layer];
@@ -2249,7 +2255,9 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
     self.srcMaskLayer.contentsGravity = kCAGravityResize;
     self.srcLayer.mask = self.srcMaskLayer;
     if (self.srcTiltRad != 0.0f) self.srcLayer.transform = axs_dock_tiltMatrixScaled(self.srcTiltRad, self.perspScale);
-    @try { [self.win.layer insertSublayer:self.srcLayer atIndex:0]; } @catch (NSException *ignored) { }
+    // .269: reference MiniPipeline = single real-pixel particle layer. CPU
+    // snapshot layers are the grey fan/fake-card overlay -> never mounted.
+    (void)self.srcLayer;
 
     // .263: dst 聚合层取消（粒子直接融进原生真实窗口）；dstShot 为 nil 即不建层
     if (self.dstShot != nil) {
@@ -2260,7 +2268,9 @@ static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
     self.dstMaskLayer.contentsGravity = kCAGravityResize;
     self.dstLayer.mask = self.dstMaskLayer;
     if (self.dstTiltRad != 0.0f) self.dstLayer.transform = axs_dock_tiltMatrixScaled(self.dstTiltRad, self.perspScale);
-    @try { [self.win.layer addSublayer:self.dstLayer]; } @catch (NSException *ignored) { }
+    // .269: dst deposit is performed by the grains themselves (real pixels);
+    // the CPU dst snapshot layer is the fake-card ghost -> never mounted.
+    (void)self.dstLayer;
 }
 
 - (void)startWithWindow:(UIWindow *)window
