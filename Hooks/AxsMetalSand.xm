@@ -473,7 +473,8 @@ fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms
         float fadeIn=smoothstep(0.0f,0.12f,in.dock);\n\
         float fadeOut=1.0f-smoothstep(0.86f,1.0f,in.dock);\n\
         return float4(grain,1.0f)*(roundDust*fadeIn*fadeOut);\n\
-    }\n\    if (in.isOpen > 1.5) {\n\
+    }\n\
+    if (in.isOpen > 1.5) {\n\
         return texel*in.fade;\n\
     }\n\
     if (in.isOpen > 0.5) {\n\
