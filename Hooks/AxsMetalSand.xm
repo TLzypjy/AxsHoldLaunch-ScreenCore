@@ -299,15 +299,46 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float2 ctr = bb*bb*bb*sp + 3.0f*bb*bb*f*c1 + 3.0f*bb*f*f*c2 + f*f*f*ep;\n\
         float grain = mix(1.15f, 2.4f, dustHash(float2(mx,my)+float2(79.23)));\n\
         bool flying = (u.time>=dep && u.time<arr);\n\
-        float2 pp = (u.time<dep) ? (u.srcOrigin+mv*u.srcSize) : (ctr+(corner-0.5f)*grain);\n\
-        if (u.time>=arr) pp = float2(-10000.0f);\n\
-        DustVertex o3;\n\
-        o3.position=float4(2.0f*pp.x/u.viewport.x-1.0f,1.0f-2.0f*pp.y/u.viewport.y,0.0f,1.0f);\n\
-        o3.uv=mv;\n\
-        o3.local=corner*2.0f-1.0f;\n\
-        o3.fade=flying?1.0f:0.0f;\n\
-        o3.breakage=0.0f;\n\
-        o3.dock=f;\n\
+        // .270: three-phase. Before dep -> real source pixel cell. Flying ->
+\
+        // colored grain. After arr -> the grain becomes a REAL destination
+\
+        // cell: it parks on its target quad and samples the target window
+\
+        // texture at that cell (reference mix(grain,target,dock)). No discard.
+\
+        float2 cellLo = float2(axsMiniX(mx), axsMiniY(my));
+\
+        float2 cellHi = float2(axsMiniX(mx+1u), axsMiniY(my+1u));
+\
+        float2 dstUV = mix(cellLo, cellHi, corner);
+\
+        float2 dstPP = u.origin + dstUV*u.cardSize;
+\
+        float docked = (u.time>=arr) ? 1.0f : 0.0f;
+\
+        float2 pp = (u.time<dep) ? (u.srcOrigin+mv*u.srcSize)
+\
+                  : (flying ? (ctr+(corner-0.5f)*grain) : dstPP);
+\
+        DustVertex o3;
+\
+        o3.position=float4(2.0f*pp.x/u.viewport.x-1.0f,1.0f-2.0f*pp.y/u.viewport.y,0.0f,1.0f);
+\
+        // uv stays source-space for sampling; docked cells carry a flag and
+\
+        // the fragment re-derives destination UV from the same cell hash.
+\
+        o3.uv=mv;
+\
+        o3.local=corner*2.0f-1.0f;
+\
+        o3.fade=flying?1.0f:0.0f;
+\
+        o3.breakage=docked;
+\
+        o3.dock=f;
+\
         o3.tint=float3(0.0f);\n\
         o3.isOpen=3.0f;\n\
         o3.noiseX=dustHash(float2(mx,my)+float2(11.73));\n\
@@ -458,11 +489,26 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
     out.isOpen=0.0;\n\
     return out;\n\
 }\n\
-fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms& u [[buffer(0)]], texture2d<float> image [[texture(0)]]) {\n\
+fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms& u [[buffer(0)]], texture2d<float> image [[texture(0)]], texture2d<float> windowImage [[texture(1)]]) {\n\
     constexpr sampler sampleImage(coord::normalized,address::clamp_to_edge,filter::linear);\n\
     float4 texel=image.sample(sampleImage,in.uv);\n\
     if (in.isOpen > 2.5) {\n\
-        if (in.fade < 0.5f) return texel;\n\
+        if (in.fade < 0.5f) {
+\
+            // .270: before departure this cell is the REAL source pixel.
+\
+            if (in.breakage > 0.5f) {
+\
+                float4 dst = windowImage.sample(sampleImage, in.uv);
+\
+                return dst.a > 0.001f ? dst : texel;
+\
+            }
+\
+            return texel;
+\
+        }
+\
         float2 lp=(in.local+1.0f)*0.5f;\n\
         float roundDust=1.0f-smoothstep(0.32f,0.51f,length(lp-0.5f));\n\
         float core=1.0f-smoothstep(0.0f,0.40f,length(lp-0.5f));\n\
@@ -638,6 +684,7 @@ static NSMutableArray *sMsdActiveRenderers = nil;
 @interface AXSMetalSandRenderer : NSObject
 @property (nonatomic, strong) CAMetalLayer *metalLayer;
 @property (nonatomic, strong) id<MTLTexture> texture;
+@property (nonatomic, strong) id<MTLTexture> dstTexture;   // .270 target window snapshot
 @property (nonatomic, strong) CADisplayLink *link;
 @property (nonatomic, strong) UIWindow *overlay;
 @property (nonatomic, assign) CFTimeInterval start;
@@ -823,6 +870,8 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
     if (enc == nil) return NO;
     [enc setRenderPipelineState:sMsdPipeline];
     [enc setFragmentTexture:self.texture atIndex:0];
+    // .270: destination window snapshot -> texture(1) for per-cell deposit.
+    [enc setFragmentTexture:(self.dstTexture != nil ? self.dstTexture : self.texture) atIndex:1];
     // .232: the two window bodies are now REAL full snapshot layers driven by
     // AXSDockFlightDriver (per-cell reveal + in-flight tilt). Metal draws ONLY
     // the flying edge-sand grains (openMode=3) -- no tiled quad carpeting that
@@ -864,8 +913,12 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
         _u.time = done ? 1.0f : (float)t;   // direct ivar: ARC forbids struct-member via property
         [self renderOnce];
         if (done) {
-            if (self.u.openMode == 1u && !self.fadingOut) {
-                // .129/.165: open assemble -- the real card unhides at +0.05s
+            // .270: transfer (openMode=3) uses the same delayed handoff as
+            // open: grains finish depositing real target pixels; the real
+            // window is unhidden at duration+0.18 by AXSDockFlightDriver.
+            // Fading the overlay at t=1.0 left a 0.18s blank gap -> flash.
+            if ((self.u.openMode == 1u || self.u.openMode == 3u) && !self.fadingOut) {
+                // .129/.165/.270: open/transfer -- the real card unhides at +0.05s
                 // (endWipeReveal). The overlay fade must start only AFTER that
                 // handoff: fading first let the card pop through a nearly
                 // transparent overlay, which read as a flash after the dust.
@@ -974,7 +1027,7 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device) {
 // common core shared by dismiss (openMode=0) and open-assemble (openMode=1)
 static BOOL axs_metalPlayCommon(UIImage *shot, CGRect frameInWindow, CGFloat duration,
                                 uint32_t style, CGFloat density, uint32_t openMode,
-                                CGPoint sourcePoint) {
+                                CGPoint sourcePoint, UIImage *dstShot) {
     @try {
         if (!axs_msd_ensurePipeline()) {
             axs_msd_log(@"metal unavailable -> no dissolve effect (%@)",
@@ -1025,6 +1078,11 @@ static BOOL axs_metalPlayCommon(UIImage *shot, CGRect frameInWindow, CGFloat dur
         [overlay addSubview:view];
 
         AXSMetalSandRenderer *renderer = [AXSMetalSandRenderer new];
+        // .270: upload target window snapshot as texture(1) so landed grains
+        // sample their real destination pixels (reference deposit mechanism).
+        if (dstShot != nil && dstShot.CGImage != nil) {
+            renderer.dstTexture = axs_msd_makeTexture(dstShot.CGImage, sMsdDevice);
+        }
         if (sMsdActiveRenderers == nil) sMsdActiveRenderers = [NSMutableArray array];
         [sMsdActiveRenderers addObject:renderer];
         if (openMode == 1u || openMode == 3u) sMsdActiveOpenRenderer = renderer;
@@ -1061,7 +1119,7 @@ static BOOL axs_metalPlayCommon(UIImage *shot, CGRect frameInWindow, CGFloat dur
 BOOL axs_metalSandPlay(UIImage *shot, CGRect frameInWindow, CGFloat duration,
                        uint32_t style, CGFloat density) {
     return axs_metalPlayCommon(shot, frameInWindow, duration, style, density, 0,
-                               CGPointMake(0, 0));
+                               CGPointMake(0, 0), nil);
 }
 
 // .133: hide/show the particle overlay while the composited screen is
@@ -1073,7 +1131,7 @@ BOOL axs_metalSandPlay(UIImage *shot, CGRect frameInWindow, CGFloat duration,
 void *axs_metalAssemblePlayRet(UIImage *shot, CGRect frameInWindow, CGFloat duration,
                                CGFloat density, CGPoint sourcePoint) {
     BOOL ok = axs_metalPlayCommon(shot, frameInWindow, duration, 8, density, 1,
-                                  sourcePoint);
+                                  sourcePoint, nil);
     return ok ? (__bridge void *)sMsdActiveOpenRenderer : NULL;
 }
 
@@ -1091,7 +1149,7 @@ BOOL axs_metalReplaceTexture(void *renderer, UIImage *img) {
 BOOL axs_metalAssemblePlay(UIImage *shot, CGRect frameInWindow, CGFloat duration,
                            CGFloat density, CGPoint sourcePoint) {
     return axs_metalPlayCommon(shot, frameInWindow, duration, 8, density, 1,
-                               sourcePoint);
+                               sourcePoint, nil);
 }
 
 // beautify.232: edge-sand rect-to-rect particle flight for float<->dock.
@@ -1103,10 +1161,10 @@ BOOL axs_metalAssemblePlay(UIImage *shot, CGRect frameInWindow, CGFloat duration
 // departDir/arriveDir are the 0..7 diagonal order modes (3 = TR->BL, 4 = BL->TR).
 void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame,
                                    CGFloat duration, CGFloat density,
-                                   uint32_t departDir, uint32_t arriveDir) {
+                                   uint32_t departDir, uint32_t arriveDir, UIImage *dstShot) {
     axs_msd_setTransferConfig(fromFrame, 1u, 1u);
     BOOL ok = axs_metalPlayCommon(shot, toFrame, duration, 8, density, 3,
-                                  CGPointMake(0, 0));
+                                  CGPointMake(0, 0), dstShot);
     return ok ? (__bridge void *)sMsdActiveOpenRenderer : NULL;
 }
 

@@ -36,7 +36,7 @@ CFTimeInterval axs_metalAssembleStartTime(void *renderer);
 // .230: rect-to-rect particle transfer (float<->dock diagonal dissolve+assemble)
 void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame,
                                    CGFloat duration, CGFloat density,
-                                   uint32_t departDir, uint32_t arriveDir);
+                                   uint32_t departDir, uint32_t arriveDir, UIImage *dstShot);
 void axs_msd_setTransferConfig(CGRect from, uint32_t departDir, uint32_t arriveDir);
 // .131: open assemble returning the live renderer handle (used by the wipe flow)
 void *axs_metalAssemblePlayRet(UIImage *shot, CGRect frameInWindow, CGFloat duration,
@@ -3006,7 +3006,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         }
         axs_ring_forceTiltSync();   // 恢复 ring 正常运转（suppress 不残留）
         void *renderer = axs_metalDockTransferPlayRet(srcShot, fromFrame, toFrame,
-                                                      duration, density, departDir, arriveDir);
+                                                      duration, density, departDir, arriveDir, dstShot);
         if (renderer == nil) {
             axs_dm_log(@"DOCK FLIGHT metal unavailable -> native restore");
             return;

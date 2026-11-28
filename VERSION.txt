@@ -1,3 +1,20 @@
+beautify.270 变更（补齐参照插件第三段「侧窗逐格显现」双纹理沉积）：
+- 用户反馈 .269：仍不对。明确描述目标效果为三段连续动作：
+  ① 浮窗从右上→左下消散；② 粒子飞到侧窗位置；③ 侧窗像呼出浮窗那样
+  从右上→左下逐格显现。.269 只做了 ①②，③「侧窗逐格显现」完全缺失。
+- 根因：.269 用的是参照插件的 mini 单纹理 shader（到达即 pos=-10000 丢弃），
+  而「侧窗逐格显现」在参照源码里是【另一套双纹理沉积 shader】（_shader_01
+  第 123-128 行 color=mix(grain,target,dock)：粒子到达那格→采样目标窗真实
+  像素→落满后 cleanup 揭示真窗）。我们 fragment 只有一张纹理，写不出这段。
+- 改动：
+  1) shader fragment 加第二张纹理 windowImage [[texture(1)]]；
+  2) openMode=3 vertex 到达后不再丢弃，改为停在目标格（dstUV=mix(cellLo,cellHi,corner)），
+     以 breakage 标记 docked；fragment 中 docked 格采样 windowImage 真实像素；
+  3) CPU 链：renderer 加 dstTexture，AxsMetalSand/AxsDismissEffect 把已算好的
+     dstShot（fwd=docked 缓存 / rev=浮窗缓存）上传为 texture(1)；
+  4) 修正 .269 遗留的 0.18s 空窗闪烁：openMode=3 与 open 同走延迟淡出交接。
+- 预期：浮窗真像素消散→彩色圆点直飞→侧窗逐格沉积真实像素→落满揭示真侧窗。
+
 beautify.269 变更（反编译参照插件 DustMiniPipeline，浮窗↔侧窗动画逐行复刻）：
 - 用户反馈 .268：仍不对；明确要求精准识别参照插件 msOpenParticleAnimation 里的
   浮窗转侧窗 / 侧窗转浮窗动画（「那个插件里面有很多动画」）。
