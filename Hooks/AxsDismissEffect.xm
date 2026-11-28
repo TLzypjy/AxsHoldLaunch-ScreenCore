@@ -2355,9 +2355,9 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
         if (t < 0) t = 0; if (t > 1) t = 1;
         [self paintRealMask:t];
         if (t >= 1.0) [self paintRealMask:1.0];
-        // .273: ring/glow are on a separate mount layer and are not covered by
-        // container.layer.mask. Fade them with the same front: source float
-        // glow dies as it dissolves, target float glow rises as it reveals.
+        // .274: ring/gradient/shape live on a separate mount layer and follow
+        // the reveal front; the four-side halo is suppressed for the whole
+        // flight and only restored on clearFlightReveal() after the reveal.
         CGFloat decor = self.toDock
             ? (1.0f - axs_dock_smooth(0.0f, 0.66f, t))
             : axs_dock_smooth(0.30f, 0.96f, t);

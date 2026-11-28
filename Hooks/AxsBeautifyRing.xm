@@ -805,12 +805,12 @@ static CGFloat axs_ring_glowBrightnessFactor(void) {
     return (CGFloat)(axs_ring_glowBrightness() / 100.0 * 2.0);
 }
 
-// .273: dock-flight decoration reveal. -1 = inactive (normal per-frame rules).
+// .274: dock-flight decoration state. -1 = inactive (normal per-frame rules).
 // The ring/glow layers live on a separate non-clipping mount layer, so the
-// per-cell mask on container.layer does NOT mask them. Without this, the
-// reverse transition shows the real float window revealing cell-by-cell while
-// its four-side halo pops on all at once at the end. The flight driver now
-// feeds the same progress here so ring/glow fade with the reveal front.
+// per-cell mask on container.layer does NOT mask them. Ring/gradient/shape
+// follow the reveal front, but the four-side halo is suppressed outright for
+// the whole flight and only returns after clearFlightReveal() when the
+// transition has finished.
 static CGFloat axs_ring_flightReveal = -1.0;
 void axs_ring_setFlightReveal(CGFloat progress) {
     axs_ring_flightReveal = progress;
@@ -1199,17 +1199,14 @@ static void axs_ring_applyGlow(AXSRingLinkDriver *driver, CGRect bounds,
     driver.lastGlowOuterOp = outerOp;
     driver.lastGlowColorObj = color;
 
-    // .273: applyGlow runs after the visibility commit above; re-assert the
-    // flight progress here so it cannot restore a full-strength halo mid-reveal.
+    // .274: the halo must stay invisible for the entire dock flight. applyGlow
+    // reconfigures the glow layers after the visibility commit, so force them
+    // fully off again here; normal glow rules resume on clearFlightReveal().
     if (axs_ring_flightReveal >= 0.0) {
-        CGFloat rp = axs_ring_flightReveal;
-        BOOL showGlow = (rp > 0.001)
-                     && axs_ring_glowAllowedFor(axs_ring_containerIsDocked(driver.container),
-                                                driver.container);
-        driver.glowInner.hidden = !showGlow;
-        driver.glowOuter.hidden = !showGlow;
-        driver.glowInner.opacity = showGlow ? rp : 0.0;
-        driver.glowOuter.opacity = showGlow ? rp : 0.0;
+        driver.glowInner.hidden = YES;
+        driver.glowOuter.hidden = YES;
+        driver.glowInner.opacity = 0.0;
+        driver.glowOuter.opacity = 0.0;
     }
 }
 
@@ -1439,8 +1436,9 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
         driver.glowOuter.hidden = !glowAllowed;
         driver.glowOuter.opacity = glowAllowed ? 1.0 : 0.0;
     }
-    // .273: during a dock flight the decoration must follow the same reveal
-    // front as the real container mask, never pop on as a finished ring.
+    // .274: ring/gradient/shape still follow the reveal front, but the halo
+    // is suppressed for the whole flight. It only comes back after
+    // clearFlightReveal() restores the normal per-frame glow rules.
     if (axs_ring_flightReveal >= 0.0) {
         CGFloat rp = axs_ring_flightReveal;
         BOOL showRing = ringAllowed && rp > 0.001;
@@ -1454,14 +1452,13 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
             driver.shape.hidden = !showRing;
             driver.shape.opacity = showRing ? rp : 0.0;
         }
-        BOOL showGlow = glowAllowed && rp > 0.001;
         if (driver.glowInner != nil) {
-            driver.glowInner.hidden = !showGlow;
-            driver.glowInner.opacity = showGlow ? rp : 0.0;
+            driver.glowInner.hidden = YES;
+            driver.glowInner.opacity = 0.0;
         }
         if (driver.glowOuter != nil) {
-            driver.glowOuter.hidden = !showGlow;
-            driver.glowOuter.opacity = showGlow ? rp : 0.0;
+            driver.glowOuter.hidden = YES;
+            driver.glowOuter.opacity = 0.0;
         }
     }
     [CATransaction commit];

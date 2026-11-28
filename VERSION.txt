@@ -1,3 +1,20 @@
+beautify.274 变更（转场全程不显示光晕，完成后才显示）：
+- 用户真机视频逐帧：显现阶段窗口四周紫色光晕跟着一起长出来（f0136-f0194
+  反向显现浮窗时四周光晕随 reveal 同步可见；正向消散段光晕仍挂在源浮窗）。
+  要求：浮窗↔侧窗互相转换时光晕不显示，显现完成后光晕再显示。
+- 根因：.273 把 glowInner/glowOuter 的 opacity 接在 axs_ring_flightReveal
+  的 decor 进度上（正向 1-smooth(0,0.66,t)、反向 smooth(0.30,0.96,t)），
+  所以只要进度非 0 光晕就可见——转场中途必然露出。
+- 修复：只要 axs_ring_flightReveal >= 0（即处于 dock flight 期间），在
+  syncDriver 的可见性提交与 applyGlow 末尾两处都把 glowInner/glowOuter
+  强制 hidden=YES / opacity=0，与进度值无关。ring/gradient/shape 仍按
+  decor 进度渐显，保留窗口边框的真实感。
+- 恢复时机：t=1 时 mask 揭示已完成，但 flightReveal 要到 duration+0.18
+  的兜底 stop 里 clearFlightReveal() 才清空，此后交还常规 glow 规则，
+  因此光晕恰好在显现完成后才出现，不在转场过程中露出。
+- CI 新增 7 条断言（强制隐藏 + opacity 归零 + 旧「进度驱动 glow」禁止回退）；
+  版本升至 .274。
+
 beautify.273 变更（修复反向浮窗四周光晕整圈突现）：
 - 用户真机视频逐帧：f0174-f0190 浮窗内容已按 mask 逐格显现且无光晕，
   f0196 四周紫色光晕整圈一次性出现。根因：ring/glowInner/glowOuter 挂在
