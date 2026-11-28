@@ -2301,7 +2301,9 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
 // src: 按 depart 时钟逐格消隐（右上→左下先走），带圆角 SDF。
 // .271: paint the TRUE-VIEW mask — one bitmap, two phases.
 //   dissolve phase: per-cell alpha goes 1 -> 0 along departDir (source wipe)
-//   deposit  phase: per-cell alpha goes 0 -> 1 along arriveDir (target reveal)
+//   deposit  phase: per-cell alpha goes 0 -> 1 on the shader's arrival clock
+//                   (order * 0.66 + 0.30), so the real target view appears
+//                   exactly when the matching grain lands
 // The bitmap is mounted on the real container's layer.mask, so what the user
 // sees dissolving / appearing is the REAL card with all its native detail.
 // .271: paint the TRUE-VIEW deposit mask. The real container already sits at
@@ -2316,19 +2318,20 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
     size_t bpr = cols * 4;
     memset(bytes, 0, bpr * rows);
 
-    uint32_t dir = self.arriveDir;
-    CGFloat span = 0.86f;
+    // .272: align the reveal with the shader's arrival clock instead of an
+    // unrelated 0..0.86 wipe. The reference mini pipeline uses
+    //   departure = order * 0.66, flight = 0.30, arrival = departure + 0.30.
+    // The source cover now draws the REAL source pixels until departure, and
+    // this mask reveals the REAL target view exactly as each grain lands.
+    uint32_t dir = self.departDir;
     for (NSUInteger cy = 0; cy < rows; cy++) {
         CGFloat uy = (cy + 0.5f) / (CGFloat)rows;
         UInt8 *row = bytes + cy * bpr;
         for (NSUInteger cx = 0; cx < cols; cx++) {
             CGFloat ux = (cx + 0.5f) / (CGFloat)cols;
-            uint32_t h = (uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ 83492791u;
-            h ^= h >> 13u; h *= 1274126177u; h ^= h >> 16u;
-            CGFloat hf = (CGFloat)(h & 0xffffu) / 65535.0f;
-            CGFloat order = 0.90f * axs_dock_order(ux, uy, dir) + 0.10f * hf;
-            CGFloat edge = order * span;
-            CGFloat a = axs_dock_smooth(edge - 0.02f, edge + 0.02f, t);
+            CGFloat order = axs_dock_order(ux, uy, dir);
+            CGFloat arrival = order * 0.66f + 0.30f;
+            CGFloat a = axs_dock_smooth(arrival - 0.02f, arrival + 0.02f, t);
             UInt8 av = (UInt8)(a * 255.0f);
             UInt8 *q = row + cx * 4;
             q[0] = av; q[1] = av; q[2] = av; q[3] = av;
@@ -2976,6 +2979,11 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         if (oldDrv != nil) [oldDrv stop];
 
         AXSDockFlightDriver *driver = [AXSDockFlightDriver new];
+        // .272: MUST be set BEFORE startWithWindow. installLayersWithSrcFrame
+        // reads self.realCard to mount the mask; in .271 this line came after
+        // start, so realCard was nil, no mask was ever mounted, and the real
+        // container simply popped to the target frame with the native flip.
+        driver.realCard = container;
         [driver startWithWindow:win
                         srcShot:srcShot
                         dstShot:dstShot
@@ -2991,7 +2999,6 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                       arriveDir:arriveDir
                      perspScale:(toDock ? toFrame.size.width / fromFrame.size.width
                                  : fromFrame.size.width / toFrame.size.width)];
-        driver.realCard = container;   // .271: mount the deposit mask on the REAL view
         objc_setAssociatedObject(container, &axs_dock_flightDriverKey, driver,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 

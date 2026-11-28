@@ -1,4 +1,4 @@
-name: Build ScreenCore beautify.271 (rootless)
+name: Build ScreenCore beautify.272 (rootless)
 
 on:
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
       - name: Pin Package Version
         run: |
           # The final deliverable version is fixed; do NOT use 5.2.0-run_number.
-          VERSION="2.0.5+beautify.271"
+          VERSION="2.0.5+beautify.272"
           echo "Using version: $VERSION"
           sed -i '' "s/^Version: .*/Version: ${VERSION}/" control
 
@@ -120,7 +120,7 @@ jobs:
           find "$EXTRACT" -name "AxsHoldLaunch.plist" -exec cp {} ./repack/ \;
           ls -la ./repack
 
-      - name: Package 2.0.5+beautify.271 (dpkg-deb)
+      - name: Package 2.0.5+beautify.272 (dpkg-deb)
         env:
           AXS_DYLIB: ${{ github.workspace }}/repack/AxsHoldLaunch.dylib
         run: |
@@ -138,7 +138,7 @@ jobs:
           echo "=== dpkg-deb -I ==="
           dpkg-deb -I "$DEB"
           echo "=== version check ==="
-          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.271"
+          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.272"
           echo "=== package contents ==="
           dpkg-deb -c "$DEB"
           echo "=== bplist check (panel plist/strings) ==="
@@ -744,11 +744,14 @@ jobs:
           grep -Fq "axs_dockAssemblePlay(container, driver.lastDockedFrame, toF, NO);" Hooks/AxsBeautifyRing.xm || { echo "dock->float trigger missing"; exit 1; }
           grep -Fq "void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame," Hooks/AxsMetalSand.xm || { echo "metal transfer entry missing"; exit 1; }
           grep -Fq "axs_metalDockTransferPlayRet(srcShot, fromFrame, toFrame," Hooks/AxsDismissEffect.xm || { echo "dock transfer metal play missing"; exit 1; }
-          echo "=== beautify.271 dual-texture per-cell deposit ==="
+          echo "=== beautify.272 source cover + true-view reveal ==="
           grep -Fq "texture2d<float> windowImage [[texture(1)]]" Hooks/AxsMetalSand.xm || { echo "target window texture missing"; exit 1; }
-          grep -Fq "if (in.fade < 0.5f) return float4(0.0f);" Hooks/AxsMetalSand.xm || { echo "flight-only grains missing"; exit 1; }
+          grep -Fq "if (in.fade < 0.5f) return texel;" Hooks/AxsMetalSand.xm || { echo "reference source-cover pass missing"; exit 1; }
           grep -Fq "else if (u.time >= arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "grain discard on arrival missing"; exit 1; }
-          grep -Fq "else if (u.time >= arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "grain discard on arrival missing"; exit 1; }
+          grep -Fq "case 4u: return 3u;" Hooks/AxsMetalSand.xm || { echo "reverse direction mapping missing"; exit 1; }
+          ! grep -Fq "axs_msd_setTransferConfig(fromFrame, 1u, 1u);" Hooks/AxsMetalSand.xm || { echo "hardcoded transfer direction still present"; exit 1; }
+          grep -Fq "CGFloat arrival = order * 0.66f + 0.30f;" Hooks/AxsDismissEffect.xm || { echo "mask arrival clock missing"; exit 1; }
+          awk '/driver\.realCard = container;/{r=NR} /\[driver startWithWindow:/{s=NR} END{exit !(r>0 && s>0 && r<s)}' Hooks/AxsDismissEffect.xm || { echo "realCard must be set before start"; exit 1; }
           grep -Fq "uint32_t departDir, uint32_t arriveDir, UIImage *dstShot) {" Hooks/AxsMetalSand.xm || { echo "transfer dstShot param missing"; exit 1; }
           grep -Fq "duration, density, departDir, arriveDir, dstShot);" Hooks/AxsDismissEffect.xm || { echo "dstShot not passed from driver"; exit 1; }
           echo "=== beautify.268 half-card / teleport regression check ==="
@@ -1013,7 +1016,7 @@ jobs:
           echo "=== roothide (hidden-root) variant verification ==="
           RH_DEB=$(find ./packaging/out -name "*roothide*.deb" | head -n 1)
           test -n "$RH_DEB" || { echo "roothide deb missing"; exit 1; }
-          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.271"
+          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.272"
           # roothide bootstrap marker: Sileo installs arm64e directly, but pops
           # the "convert .deb" dialog for plain iphoneos-arm64 (rootless) debs.
           dpkg-deb -f "$RH_DEB" Architecture | grep -qx "iphoneos-arm64e" || { echo "roothide deb must be Architecture iphoneos-arm64e"; exit 1; }

@@ -1,3 +1,26 @@
+beautify.272 变更（修复 .271「粒子有、真窗原生弹过去」）：
+- 用户真机视频实锤：粒子在飞，但浮窗和侧窗都是原生动画直接弹到目标位，
+  没有任何逐格揭示。逐帧看 f0000-f0036 大浮窗完整、f0054 直接消失，
+  f0126 反向直接弹出大浮窗，只有 f0162-f0180 有零星彩色粒子。
+- 根因一（致命顺序）：.271 把 `driver.realCard = container;` 写在
+  `[driver startWithWindow:...]` 之后，而 start 内部 installLayersWithSrcFrame
+  读取 self.realCard 挂 mask —— 此时为 nil，mask 根本没挂上，真容器完全没有
+  被遮罩，原生 flip 后直接可见。已把赋值移到 start 之前。
+- 根因二（源端被自己砍掉）：.271 fragment 对非飞行格 `return float4(0)`，
+  而参照 _ref_mini_shader.metal 第 62 行是 `if(in.flying<.5)return texel;`
+  —— 未出发的格子必须画源图真实像素，才叫「真实浮窗逐格消散」。
+  已改回 `return texel;`，飞行中仍是彩色圆点，到达仍丢弃。
+- 根因三（揭示时钟不对）：.271 mask 用 arriveDir、0..0.86 从 t=0 开始揭示，
+  比粒子到达早。已改为与 shader 完全同一时钟：
+  departure = order*0.66，arrival = departure+0.30，mask 在 arrival 附近
+  0->1，真目标 view 恰好在对应粒子落位时显现。
+- 根因四（方向被硬编码）：axs_metalDockTransferPlayRet 里
+  `axs_msd_setTransferConfig(fromFrame, 1u, 1u)` 把两个方向都写死为参照 dir1，
+  调用方传的 departDir/arriveDir 完全没生效。已加模式映射：
+  我们的 3(TR->BL)->ref1，4(BL->TR)->ref3，5(BR->TL)->ref2。
+- CI：新增 5 条断言（source-cover texel、方向映射、禁止硬编码 1u、
+  mask arrival clock、realCard 必须先于 start），版本升至 .272。
+
 beautify.271 变更（按逆向机制重构：真 view mask 消散/显现，废弃快照飞散）：
 - 用户明确要求：不是 hook 参考插件，而是逆向其源码算法移植到我们代码，实现一样效果；
   不要额外 hook / 替换视图 / 模拟动画。

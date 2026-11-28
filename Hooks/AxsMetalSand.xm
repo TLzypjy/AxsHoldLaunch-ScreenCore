@@ -464,7 +464,7 @@ fragment float4 nlDustFragment(DustVertex in [[stage_in]], constant DustUniforms
     constexpr sampler sampleImage(coord::normalized,address::clamp_to_edge,filter::linear);\n\
     float4 texel=image.sample(sampleImage,in.uv);\n\
     if (in.isOpen > 2.5) {\n\
-        if (in.fade < 0.5f) return float4(0.0f);\n\
+        if (in.fade < 0.5f) return texel;\n\
         float2 lp=(in.local+1.0f)*0.5f;\n\
         float roundDust=1.0f-smoothstep(0.32f,0.51f,length(lp-0.5f));\n\
         float phase=u.seed+u.time*2.1f;\n\
@@ -1109,11 +1109,27 @@ BOOL axs_metalAssemblePlay(UIImage *shot, CGRect frameInWindow, CGFloat duration
 // the arrival front. A cell leaves its source cell only when the front reaches
 // it and flies point-to-point to its matching target cell. No tiled quad
 // carpeting (that read as a puzzle), no whole-plane translation.
-// departDir/arriveDir are the 0..7 diagonal order modes (3 = TR->BL, 4 = BL->TR).
+// departDir/arriveDir are our 0..7 diagonal order modes:
+//   3 = TR->BL, 4 = BL->TR, 5 = BR->TL.
+// The reference mini shader uses its own numbering:
+//   ref 1 = TR->BL, ref 3 = BL->TR, ref 2 = BR->TL.
+// .272: stop hardcoding ref 1 for both directions -- that made the reverse
+// flight dissolve TR->BL no matter what the caller asked for.
+static inline uint32_t axs_msd_refDir(uint32_t mode) {
+    switch (mode) {
+        case 0u: return 0u;   // TL->BR
+        case 1u: return 1u;   // TR->BL
+        case 2u: return 2u;   // BR->TL
+        case 3u: return 1u;   // our TR->BL  -> ref 1
+        case 4u: return 3u;   // our BL->TR  -> ref 3
+        case 5u: return 2u;   // our BR->TL  -> ref 2
+        default: return 1u;
+    }
+}
 void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFrame,
                                    CGFloat duration, CGFloat density,
                                    uint32_t departDir, uint32_t arriveDir, UIImage *dstShot) {
-    axs_msd_setTransferConfig(fromFrame, 1u, 1u);
+    axs_msd_setTransferConfig(fromFrame, axs_msd_refDir(departDir), axs_msd_refDir(arriveDir));
     BOOL ok = axs_metalPlayCommon(shot, toFrame, duration, 8, density, 3,
                                   CGPointMake(0, 0), dstShot);
     return ok ? (__bridge void *)sMsdActiveOpenRenderer : NULL;
