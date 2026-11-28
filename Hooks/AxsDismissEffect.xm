@@ -3011,7 +3011,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // .279: 正向目标 / 反向源 = 真实侧窗的投影四角（不是 AABB）；
         // 浮窗侧保持轴对齐矩形。缓存供反向消散复用（反向翻转时 container
         // 已是浮窗目标位，投影只能得到浮窗矩形）。
-        CGPoint srcQuad[4] = {0}, dstQuad[4] = {0};
+        CGPoint srcQuad[4] = {{0}}, dstQuad[4] = {{0}};
         if (toDock) {
             axs_dock_fillRectQuad(fromFrame, srcQuad);
             axs_dock_projectContainerQuad(container, dstQuad);
