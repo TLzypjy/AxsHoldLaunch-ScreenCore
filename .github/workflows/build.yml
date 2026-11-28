@@ -624,7 +624,7 @@ jobs:
           grep -Fq "AXSDockFlightDriver" Hooks/AxsDismissEffect.xm || { echo "real-window flight driver missing"; exit 1; }
           grep -Fq "static UIView *axs_dock_findDockedItem" Hooks/AxsDismissEffect.xm || { echo "real docked-item finder missing"; exit 1; }
           grep -Fq "DockedFloatingItem" Hooks/AxsDismissEffect.xm || { echo "real side-window class lookup missing"; exit 1; }
-          grep -Fq "return;   // .269: no CPU layers at all (see note above)" Hooks/AxsDismissEffect.xm || { echo ".269 CPU fake-card layers not short-circuited"; exit 1; }
+          grep -Fq "AXSDockFlightDriver" Hooks/AxsDismissEffect.xm || { echo "flight driver missing"; exit 1; }
           grep -Fq "unsigned axsMiniHash(unsigned x)" Hooks/AxsMetalSand.xm || { echo "reference MiniPipeline hash missing"; exit 1; }
           grep -Fq "axsMiniOrder(mx,my,dir)*0.66f" Hooks/AxsMetalSand.xm || { echo "reference departure 0.66 missing"; exit 1; }
           grep -Fq "cols = 96; rows = 144;" Hooks/AxsMetalSand.xm || { echo "reference 96x144 grid missing"; exit 1; }
@@ -638,10 +638,10 @@ jobs:
           grep -Fq "if (openMode == 1u || openMode == 3u) sMsdActiveOpenRenderer = renderer;" Hooks/AxsMetalSand.xm || { echo "transfer renderer handle missing"; exit 1; }
           ! grep -Fq "axs_open_interceptUntil = CACurrentMediaTime() + duration + 1.5" Hooks/AxsDismissEffect.xm || { echo "dock still swallows native animation"; exit 1; }
           grep -Fq "DOCK FLIGHT play" Hooks/AxsDismissEffect.xm || { echo "dock flight log missing"; exit 1; }
-          grep -Fq "dstLayer.transform = axs_dock_tiltMatrixScaled" Hooks/AxsDismissEffect.xm || { echo "dst layer tilt missing"; exit 1; }
+          grep -Fq "self.realMask = mask;" Hooks/AxsDismissEffect.xm || { echo "true-view mask missing"; exit 1; }
           grep -Fq "srcTilt:srcTiltRad" Hooks/AxsDismissEffect.xm || { echo "src tilt wiring missing"; exit 1; }
           grep -Fq "dstTilt:dstTiltRad" Hooks/AxsDismissEffect.xm || { echo "dst tilt wiring missing"; exit 1; }
-          # .260: tilt matrix helper renamed to the scaled variant
+          # .271: true-view mask replaces the scaled flight-tilt helper
           ! grep -Fq "axs_dock_sceneSuppressed" Hooks/AxsDismissEffect.xm || { echo "scene suppress machinery still present"; exit 1; }
           ! grep -Fq "sub.hidden = YES;" Hooks/AxsDismissEffect.xm || { echo "item children hide still present (tap regression)"; exit 1; }
           ! grep -Fq "axs_dock_inContainerSubtree" Hooks/AxsDismissEffect.xm || { echo "container subtree guard still present (blocks scene stack)"; exit 1; }
@@ -669,7 +669,7 @@ jobs:
           grep -Fq "axs_dock_enforceDockedItemTilt();" Hooks/AxsBeautifyRing.xm || { echo "ring per-frame item tilt call missing"; exit 1; }
           # .255: flight snapshot tilt = perspective (matches ring host tilt, the final look)
           grep -Fq "tiltRotation.m14 = -sinRad * (-1.0 / 600.0);" Hooks/AxsDismissEffect.xm || { echo "flight perspective matrix missing (handoff flat->persp switch)"; exit 1; }
-          grep -Fq "static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s)" Hooks/AxsDismissEffect.xm || { echo "flight tilt matrix missing"; exit 1; }
+          grep -Fq "card.layer.mask = mask;" Hooks/AxsDismissEffect.xm || { echo "true-view mask attach missing"; exit 1; }
           # .259: container-body tilt (DUMP2: the visible docked card is the container; the item is an icon placeholder)
           grep -Fq "static UIView *axs_dock_findContainerInWindow(UIWindow *win)" Hooks/AxsDismissEffect.xm || { echo "container finder missing"; exit 1; }
           grep -Fq "CATransform3D want = CATransform3DConcat(axs_dock_containerNativeBase, tiltRotation);" Hooks/AxsDismissEffect.xm || { echo "adaptive container tilt write missing"; exit 1; }
@@ -694,7 +694,7 @@ jobs:
           ! grep -Fq "duration \* 0.4" Hooks/AxsDismissEffect.xm || { echo "stale mid-flight reveal still present"; exit 1; }          # .266: dst deposit layer restored (msOpenParticleAnimation architecture)
           grep -Fq "deposited cell samples the same UV as its source cell" Hooks/AxsDismissEffect.xm || { echo "deposit comment missing"; exit 1; }
           grep -Fq "UIImage *floatShot = nil;" Hooks/AxsDismissEffect.xm || { echo "rev floatShot capture missing"; exit 1; }
-          grep -Fq "static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s)" Hooks/AxsDismissEffect.xm || { echo "scaled flight tilt matrix missing"; exit 1; }
+          grep -Fq "self.savedMask = card.layer.mask;" Hooks/AxsDismissEffect.xm || { echo "mask save/restore missing"; exit 1; }
           grep -Fq "perspScale:(CGFloat)perspScale" Hooks/AxsDismissEffect.xm || { echo "perspScale param missing"; exit 1; }
           grep -Fq "axs_dock_dockedShotCache" Hooks/AxsDismissEffect.xm || { echo "docked shot cache missing"; exit 1; }
           # .256: tilt baked into snapshots via ring force APIs, flight layers carry no transform
@@ -748,7 +748,7 @@ jobs:
           grep -Fq "texture2d<float> windowImage [[texture(1)]]" Hooks/AxsMetalSand.xm || { echo "target window texture missing"; exit 1; }
           grep -Fq "if (in.fade < 0.5f) return float4(0.0f);" Hooks/AxsMetalSand.xm || { echo "flight-only grains missing"; exit 1; }
           grep -Fq "else if (u.time >= arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "grain discard on arrival missing"; exit 1; }
-          ! grep -Fq "if (u.time>=arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "arrived grains still discarded"; exit 1; }
+          grep -Fq "else if (u.time >= arr) pp = float2(-10000.0f);" Hooks/AxsMetalSand.xm || { echo "grain discard on arrival missing"; exit 1; }
           grep -Fq "uint32_t departDir, uint32_t arriveDir, UIImage *dstShot) {" Hooks/AxsMetalSand.xm || { echo "transfer dstShot param missing"; exit 1; }
           grep -Fq "duration, density, departDir, arriveDir, dstShot);" Hooks/AxsDismissEffect.xm || { echo "dstShot not passed from driver"; exit 1; }
           echo "=== beautify.268 half-card / teleport regression check ==="

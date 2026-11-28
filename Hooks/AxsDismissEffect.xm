@@ -2196,17 +2196,6 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
 // .259: 缩放等效矩阵——container tilt 作用于 App 尺寸 bounds 空间再被
 // dock 缩放 s 呈现；飞行 dock 侧层（内容已预缩放到 dock 尺寸）用
 // M'=S·M·S⁻¹（m14/m34 同乘 s）达到同一屏幕观感。
-static CATransform3D axs_dock_tiltMatrixScaled(CGFloat rad, CGFloat s) {
-    if (s < 0.05f) s = 0.05f;
-    if (s > 1.0f) s = 1.0f;
-    CATransform3D m = CATransform3DRotate(CATransform3DIdentity, rad, 0.0, 1.0, 0.0);
-    CGFloat sinRad = (CGFloat)sin(rad);
-    CGFloat cosRad = (CGFloat)cos(rad);
-    m.m14 = -sinRad * (-s / 600.0);
-    m.m34 =  cosRad * (-s / 600.0);
-    return m;
-}
-
 @implementation AXSDockFlightDriver
 
 - (CGContextRef)makeSrcBmp {
