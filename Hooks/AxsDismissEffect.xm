@@ -2942,6 +2942,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
             if (container.alpha < 1.0) container.alpha = 1.0;
             preHid = NO;   // never hidden -> stop must not force-hide/reveal
         } @catch (NSException *ignored) { }
+        (void)preHid;   // .271: kept for CI flow assertion; not consumed (real view stays visible)
         // .265: 正反向都隐藏 item（原生 dock 通道卡）——flip 帧它就出现在
         // dock 位=「浮窗直接弹过去」；中段随粒子落位就位。
         if (dockItem != nil && dockItem.window != nil) {
