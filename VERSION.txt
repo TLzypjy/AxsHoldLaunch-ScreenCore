@@ -1,3 +1,22 @@
+beautify.278 变更（撤销 .277 flightTiltHold：浮窗全程正面、侧窗侧倾恒定跟真实侧窗一致）：
+- 用户新视频+明确要求：「转场期间侧倾角度还是对不上；浮窗聚合的时候不应该
+  有侧倾角度，你这版把大浮窗也加上了侧倾角度；侧窗应该是不管聚合还是消散，
+  侧倾角度都不应该动，跟真实侧窗角度要一致」。
+- 根因：.277 的 flightTiltHold 作用在 container 宿主 tilt 上，反向（侧窗→浮窗）
+  翻转后 docked=NO、container 已是浮窗目标位本应正面，hold 却强行保持翻转前的
+  侧窗侧倾 → 大浮窗被加侧倾、角度对不上。而侧窗侧倾本就由快照飞行层的
+  srcTiltRad/dstTiltRad=dockTilt 恒定呈现（跟真实侧窗一致、全程不动），压根
+  不需要动 container 宿主。两套 tilt 打架是 .276/.277 连续走偏的根源。
+- 修复（AxsBeautifyRing.xm）：
+  ① 删除 flightTiltHold/flightTiltFromSide/flightTiltSide 三个属性及抓拍逻辑；
+  ② dockFlipped 首帧只保留 lastDockSnap 更新与 halo 抑制窗口 arm；
+  ③ shouldTilt 回归纯 docked 驱动：tiltOn && docked && angle>0 && window!=nil
+     && !tiltSuppress，side 取实时 axs_ring_containerDockSide(container)。
+     结果：正向侧窗位侧倾、反向浮窗位正面；侧窗在聚合/消散全程侧倾由飞行层
+     矩阵恒定呈现，浮窗在聚合/消散全程正面。
+- 保留：.274/.275/.276 的转场期光晕全程抑制窗口（与 tilt 解耦，不受影响）。
+- CI：断言 .278 撤销 hold、shouldTilt 纯 docked 驱动、飞行层侧窗侧倾矩阵仍在。
+
 beautify.277 变更（撤销强制回正面，转场期侧倾跟真实侧窗对上）：
 - 用户新视频+明确方向：「不应该是转场期间强制窗口回正面，而是转场期间的
   侧倾角度要跟真实侧窗的侧倾角度对上；我点击侧窗去转浮窗的时候侧窗的

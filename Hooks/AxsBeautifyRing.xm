@@ -1041,11 +1041,6 @@ static void axs_ring_detachDriver(NSString *key);   // beautify.95：前置声�
 @property (nonatomic, assign) BOOL tiltShadowWasActive;              // beautify.95：本 driver 是否处于倾斜态（全局计数对账用）
 @property (nonatomic, assign) int scanMissCount;                     // beautify.95：连续缺席扫描次数（宽限期防抖）
 @property (nonatomic, assign) BOOL tiltShadowProbed;                 // beautify.95：SHADOW_PROBE 每次倾斜会话只输出一次
-// .277: 反向（侧窗→浮窗）翻转瞬间 docked YES→NO 会把侧窗侧倾清掉（回正一点），
-// ring/glow 按 2D 几何画、与倾斜窗口错位 => 半边光晕。转场期冻结翻转前的侧窗侧倾。
-@property (nonatomic, assign) BOOL flightTiltHold;                   // 转场期是否保持侧窗侧倾
-@property (nonatomic, assign) BOOL flightTiltFromSide;               // 翻转前是否为侧窗态
-@property (nonatomic, assign) int  flightTiltSide;                   // 翻转瞬间抓拍的贴边方向
 - (void)tick;
 @end
 
@@ -2657,13 +2652,10 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         BOOL dockNow = axs_ring_containerIsDocked(container);
         BOOL dockFlipped = (dockNow != driver.lastDockSnap);
         if (dockFlipped) {
-            // .277: 抓拍翻转前的态。侧窗→浮窗（lastDockSnap=YES）时，翻转后
-            // docked=NO 会让 shouldTilt 变 NO、侧窗侧倾被清掉（用户实测"回正
-            // 了一点"）——ring/glow 几何与倾斜窗口错位才露半边光晕。整段转场
-            // 保持翻转前的侧窗侧倾，跟真实侧窗对上；stop/窗口到期自动解除。
-            driver.flightTiltFromSide = driver.lastDockSnap;
-            driver.flightTiltSide = axs_ring_containerDockSide(container);
-            driver.flightTiltHold = YES;
+            // .278: 撤销 .277 的 flightTiltHold——它把反向浮窗目标也加了侧倾
+            //（用户实测"大浮窗也被加上侧倾角度、角度对不上"）。侧窗侧倾只由
+            // 快照飞行层 srcTiltRad/dstTiltRad=dockTilt 恒定呈现，跟真实侧窗一致；
+            // container 宿主 tilt 纯由 docked 驱动：正向侧窗位侧倾、反向浮窗位正面。
             driver.lastDockSnap = dockNow;
             // .276: arm the global halo-suppression window at the earliest flip
             // signal — before axs_dockAssemblePlay (and its guards) and before
@@ -2832,19 +2824,18 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         // .256: 截图烤 tilt 用——飞行转场在捕获快照前临时抑制宿主 tilt
         //（axs_ring_forceTiltOff / forceTiltSync 成对调用），保证烤进图片的
         // 观感确定可控。
-        // .277: 撤销 .276 的"转场期强制回正面"——方向错了。用户真机实证：
-        // 点击侧窗转浮窗时"侧窗的侧倾角度回正了一点，所以光晕就出现了"。
-        // 正确做法=转场期侧倾跟真实侧窗对上：反向翻转后 docked=NO 本应回正，
-        // 但侧窗此刻正消散（真实侧窗仍是斜的），此时保持翻转前抓拍的侧倾，
-        // ring/glow 几何才不会与斜窗错位露半边光晕。窗口/flight 结束自动解除。
-        // 正向（浮窗→侧窗）翻转后 docked=YES 本就倾斜，无需 hold。
-        BOOL holdSideTilt = driver.flightTiltHold && driver.flightTiltFromSide
-            && axs_ring_haloSuppressedNow();
-        BOOL tiltDocked = docked || holdSideTilt;
-        BOOL shouldTilt = tiltOn && tiltDocked && angle > 0.0 && container.window != nil
+        // .278: container 宿主 tilt 纯由 docked 驱动——侧窗位(docked=YES)侧倾、
+        // 浮窗位(docked=NO)正面。用户实证：侧窗在聚合/消散全程侧倾角度都不应动，
+        // 且必须跟真实侧窗一致；浮窗在聚合/消散全程都不应有侧倾。
+        //   - 侧窗侧倾：由快照飞行层 srcTiltRad/dstTiltRad=dockTilt 恒定呈现
+        //    （AxsDismissEffect.xm），与 container 宿主 tilt 无关，全程不动。
+        //   - 反向翻转后 docked=NO，container 已是浮窗目标位 → 宿主必须正面。
+        //     .277 的 flightTiltHold 强行保持翻转前侧倾，把浮窗也斜了，撤销。
+        //   - .276 的"转场期强制回正面"会把侧窗也回正，同样撤销。
+        BOOL shouldTilt = tiltOn && docked && angle > 0.0 && container.window != nil
             && !axs_ring_tiltSuppress;
         if (shouldTilt) {
-            side = holdSideTilt ? driver.flightTiltSide : axs_ring_containerDockSide(container);
+            side = axs_ring_containerDockSide(container);
             rad = AXS_TILT_SIDE_SIGN * side * angle * M_PI / 180.0;
         }
         // beautify.62：恢复 3D 卡片侧翻——绕 Y 轴 rotationY + m34 透视（用户否掉 .61 平面歪斜）。
