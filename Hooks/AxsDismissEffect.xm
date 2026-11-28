@@ -38,6 +38,9 @@ void *axs_metalDockTransferPlayRet(UIImage *shot, CGRect fromFrame, CGRect toFra
                                    CGFloat duration, CGFloat density,
                                    uint32_t departDir, uint32_t arriveDir, UIImage *dstShot);
 void axs_msd_setTransferConfig(CGRect from, uint32_t departDir, uint32_t arriveDir);
+// .273: ring/glow reveal progress (implemented in AxsBeautifyRing.xm)
+extern void axs_ring_setFlightReveal(CGFloat progress);
+extern void axs_ring_clearFlightReveal(void);
 // .131: open assemble returning the live renderer handle (used by the wipe flow)
 void *axs_metalAssemblePlayRet(UIImage *shot, CGRect frameInWindow, CGFloat duration,
                                CGFloat density, CGPoint sourcePoint);
@@ -2408,10 +2411,6 @@ static char axs_dock_flightDriverKey;
 // .256: ring 宿主 tilt 强制接口（快照烤 tilt 用），实现在 AxsBeautifyRing.xm
 extern void axs_ring_forceTiltOff(void);
 extern void axs_ring_forceTiltSync(void);
-// .273: ring/glow live on a separate mount layer, not under container.layer.mask.
-// Drive their opacity from the same flight progress so the halo never pops on.
-extern void axs_ring_setFlightReveal(CGFloat progress);
-extern void axs_ring_clearFlightReveal(void);
 
 // ===== beautify.228: 浮窗→侧窗 粒子聚合 ====================================
 // 由 AxsBeautifyRing.xm 的 dock 翻转检测调用（浮窗变侧窗的那一帧）。
