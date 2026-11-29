@@ -1,3 +1,23 @@
+beautify.284 变更（log125：侧窗聚合/消散靠边缘半边侧倾仍回正一点——quad 只投影了容器单层，漏掉内部宿主那层 0.855）：
+- log125 铁证：稳态侧窗是【container tilt × inner 宿主 tilt】双层叠加——
+  d=3 container m11=0.281 m34=-0.0014；d=4/d=5 UIView m11=0.855
+  m14=-0.0009 m34=-0.0014（0.855=cos31.2°，与 axs_dock_lastTiltRotation
+  在 rad=-31.2° 时逐项吻合：m11=0.855/m14=-0.000864/m34=-0.001425）。
+  但转场 quad 只用 projectContainerQuad 单层（lockM=0.2812），少了 inner
+  层，粒子/真窗揭示的侧窗比稳态偏宽、靠边缘那半边回正一点。
+- .282/.283 为何没修对：.282 想运行时抓 subview 补 inner，正向 inner=0/0
+  （触发瞬间宿主还没建好，抓不到→从没生效），反向 inner=2/2 抓到却把
+  侧倾冻结带到目标浮窗→修坏大浮窗；.283 回退后 quad 仍是单层。
+- 修复：quad 的 inner 层改用 enforce 每帧算出的常量 axs_dock_lastTiltRotation
+  复合投影（axs_dock_projectCompoundedQuad，绕 bounds 中心施加 inner tilt 后
+  再 convertPoint 到 window）。数学验证：变换后左上角 x=31.2、右上角
+  y=-37.8，与稳态 d=4 inner host frame origin (31.2,-37.9) 逐点吻合。
+  - 正向目标侧窗复合投影并入 lastDockedQuad 缓存；反向消散源复用该缓存，
+    两端一致；浮窗端保持轴对齐矩形，不受侧倾影响。
+  - 不抓、不冻结任何 subview transform（杜绝 .282 误伤浮窗复发）。
+  - 真窗逐格 mask、粒子透视映射、方向时钟、光晕抑制全部不动。
+  - 日志新增 cmpt=1 标记，正向恒为 1 可直接核对 quad 已复合。
+
 beautify.283 变更（.282 误伤大浮窗与粒子飞行，按用户要求回退到 .281 基线后只修侧窗）：
 - log124 铁证：反向（侧窗→浮窗）抓到 `inner=2/2`，.282 把侧窗内部宿主的
   倾斜矩阵冻结后带到了目标浮窗，导致大浮窗变成梯形（用户截图）；同时

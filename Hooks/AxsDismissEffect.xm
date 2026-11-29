@@ -2851,6 +2851,36 @@ static void axs_dock_projectContainerQuad(UIView *v, CGPoint q[4]) {
     }
 }
 
+// .284: 稳态侧窗是【container tilt × inner 视觉宿主 tilt】双层叠加
+//（log125 实证：d=3 m11=0.281，d=4/d=5 m11=0.855=cos31.2°）。转场 quad
+// 必须叠同样两层，否则粒子/真窗揭示的侧窗比真实稳态偏宽、靠边缘半边回正。
+// inner 层不再运行时抓 subview（.282 正向抓不到 inner=0/0、反向误冻结浮窗），
+// 直接用 enforce 每帧算出的 axs_dock_lastTiltRotation（与 inner 层逐项吻合）。
+static CGPoint axs_dock_applyTiltPoint(CATransform3D t, CGPoint p, CGPoint c) {
+    CGFloat x = p.x - c.x, y = p.y - c.y;
+    CGFloat dx = t.m11*x + t.m21*y + t.m41;
+    CGFloat dy = t.m12*x + t.m22*y + t.m42;
+    CGFloat w  = t.m14*x + t.m24*y + t.m44;
+    if (fabs((double)w) < 0.05) w = (w < 0) ? -0.05 : 0.05;
+    return CGPointMake(c.x + dx/w, c.y + dy/w);
+}
+static void axs_dock_projectCompoundedQuad(UIView *v, CATransform3D inner, CGPoint q[4]) {
+    CGRect b = (v != nil) ? v.bounds : CGRectZero;
+    CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    CGPoint local[4] = {
+        CGPointMake(CGRectGetMinX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMaxY(b)),
+        CGPointMake(CGRectGetMinX(b), CGRectGetMaxY(b)),
+    };
+    UIWindow *win = v.window;
+    for (int i = 0; i < 4; i++) {
+        CGPoint p = axs_dock_applyTiltPoint(inner, local[i], c);
+        @try { q[i] = (win != nil) ? [v convertPoint:p toView:win] : p; }
+        @catch (NSException *ignored) { q[i] = p; }
+    }
+}
+
 // container : SCFloatingContainerView（真浮窗容器）
 // fromFrame : 消散源矩形（window 坐标）——浮窗或侧窗
 // toFrame   : 聚合目标矩形（window 坐标）
@@ -3104,7 +3134,15 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         CGPoint srcQuad[4] = {{0}}, dstQuad[4] = {{0}};
         if (toDock) {
             axs_dock_fillRectQuad(fromFrame, srcQuad);
-            axs_dock_projectContainerQuad(container, dstQuad);
+            // .284: 侧窗 quad 叠【container × inner】双层 tilt，复现稳态
+            // d=4 inner host 几何（log125：inner m11=0.855=cos31.2°）。
+            // inner 层用 enforce 每帧算出的常量，不再运行时抓 subview
+            //（.282 正向 inner=0/0 抓不到、反向抓到却冻结坏了浮窗）。
+            if (axs_dock_lastTiltRotationValid) {
+                axs_dock_projectCompoundedQuad(container, axs_dock_lastTiltRotation, dstQuad);
+            } else {
+                axs_dock_projectContainerQuad(container, dstQuad);
+            }
             for (int qi = 0; qi < 4; qi++) axs_dock_lastDockedQuad[qi] = dstQuad[qi];
             axs_dock_lastDockedQuadValid = YES;
         } else {
@@ -3201,14 +3239,15 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
                    @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
-                   @"lockM=%.4f,%.5f,%.5f inner=%lu",
+                   @"lockM=%.4f,%.5f,%.5f inner=%lu cmpt=%d",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
                    dstQuad[2].x, dstQuad[2].y, dstQuad[3].x, dstQuad[3].y,
                    axs_dock_lastDockedQuadValid ? 1 : 0,
                    driver.flightLockTransform.m11, driver.flightLockTransform.m14,
-                   driver.flightLockTransform.m34, (unsigned long)innerCount);
+                   driver.flightLockTransform.m34, (unsigned long)innerCount,
+                   (toDock && axs_dock_lastTiltRotationValid) ? 1 : 0);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
