@@ -1,3 +1,20 @@
+beautify.283 变更（.282 误伤大浮窗与粒子飞行，按用户要求回退到 .281 基线后只修侧窗）：
+- log124 铁证：反向（侧窗→浮窗）抓到 `inner=2/2`，.282 把侧窗内部宿主的
+  倾斜矩阵冻结后带到了目标浮窗，导致大浮窗变成梯形（用户截图）；同时
+  .282 把 mask 时钟换成 `axsMiniOrder`，与粒子时钟方向不再一致，粒子飞行
+  观感被破坏。
+- 修复：
+  1) 完全回退 .282 的三处全局改动：mask 时钟恢复 `axs_dock_order`；
+     目标/源 quad 恢复 `axs_dock_projectContainerQuad`；反向不再抓/冻结
+     任何内部宿主。
+  2) 只保留正向（浮窗→侧窗）内部宿主侧倾补偿：从 enforce 缓存的
+     `axs_dock_lastTiltRotation`，对 container 内部视觉宿主施加
+     `Concat(cleanBase, dockTilt)`，飞行期保持，`stop` 交还 cleanBase 给 ring。
+     稳态侧窗=容器 tilt × 内部宿主 tilt，这样聚合期不再从斜突然变正。
+  3) 日志 `DOCK FLIGHT quad ... inner=N` 仅正向有值，反向恒为 0。
+- 未改：大浮窗方向全部逻辑、粒子时钟/网格、真窗逐格 mask、光晕抑制、
+  四角投影/射影映射（均保持 .281）。
+
 beautify.282 变更（log123 + 视频实证：稳态侧窗是【容器 tilt × 内部宿主 tilt】双层叠加，聚合期只锁了容器一层）：
 - 视频像素测量：稳态侧窗 AABB 宽约 84px、顶边向右上抬升约 27px；
   按 log123 `DOCK FLIGHT quad` 四角只投影 container 得到宽约 104px、
