@@ -161,14 +161,20 @@ float axsTransferArrive(float2 unit, uint mode, float hf) {\n\
     float o = clamp(0.96*axsTransferOrder(unit, mode) + 0.04*hf, 0.0, 1.0);\n\
     return 0.38 + 0.56*o;\n\
 }\n\
-float2 axsQuadPoint(float2 q0, float2 q1, float2 q2, float2 q3, float2 v) {\n\
-    float2 top = mix(q0, q1, clamp(v.x, 0.0, 1.0));\n\
-    float2 bot = mix(q3, q2, clamp(v.x, 0.0, 1.0));\n\
-    return mix(top, bot, clamp(v.y, 0.0, 1.0));\n\
+// .281: the true container is a PERSPECTIVE projection (m34 != 0). Bilinear\n\
+// interpolation of its 4 corners is NOT the same mapping: with the logged\n\
+// docked quad the midpoint is 1.4pt off and the error grows across x, which\n\
+// shows up as \"half the side window has a smaller tilt\". Use the projective\n\
+// mapping solved on the CPU from the same 4 corners instead.\n\
+float2 axsQuadProject(constant float* c, float2 v) {\n\
+    float den = 1.0f + c[6]*v.x + c[7]*v.y;\n\
+    den = (abs(den) < 0.05f) ? ((den < 0.0f) ? -0.05f : 0.05f) : den;\n\
+    return float2((c[0]*v.x + c[1]*v.y + c[2])/den,\n\
+                  (c[3]*v.x + c[4]*v.y + c[5])/den);\n\
 }\n\
 vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[instance_id]],\n\
                               constant DustUniforms& u [[buffer(0)]],\n\
-                              constant float2* quadBuf [[buffer(1)]]) {\n\
+                              constant float* projBuf [[buffer(1)]]) {\n\
     const float2 corners[6] = {float2(0,0),float2(1,0),float2(0,1),\n\
                               float2(1,0),float2(1,1),float2(0,1)};\n\
     float2 cell = float2(instanceID % u.columns, instanceID / u.columns);\n\
@@ -295,8 +301,8 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float dep = axsMiniOrder(mx,my,dir)*0.66f;\n\
         float arr = dep + 0.30f;\n\
         float f = clamp((u.time-dep)/0.30f, 0.0f, 1.0f);\n\
-        float2 sp = axsQuadPoint(quadBuf[0],quadBuf[1],quadBuf[2],quadBuf[3],mid);\n\
-        float2 ep = axsQuadPoint(quadBuf[4],quadBuf[5],quadBuf[6],quadBuf[7],mid);\n\
+        float2 sp = axsQuadProject(projBuf, mid);\n\
+        float2 ep = axsQuadProject(projBuf + 8, mid);\n\
         float2 sweep = float2((dir==1u||dir==2u)?-1.0f:1.0f, (dir==2u||dir==3u)?-1.0f:1.0f);\n\
         float dist = max(length(ep-sp), 36.0f);\n\
         float2 c1 = sp + (ep-sp)*0.25f;\n\
@@ -306,7 +312,7 @@ vertex DustVertex nlDustVertex(uint vertexID [[vertex_id]], uint instanceID [[in
         float grain = mix(1.15f, 2.4f, dustHash(float2(mx,my)+float2(79.23)));\n\
         bool flying = (u.time>=dep && u.time<arr);\n\
         float2 pp;\n\
-        if (u.time < dep) pp = axsQuadPoint(quadBuf[0],quadBuf[1],quadBuf[2],quadBuf[3],mv);\n\
+        if (u.time < dep) pp = axsQuadProject(projBuf, mv);\n\
         else if (u.time >= arr) pp = float2(-10000.0f);\n\
         else pp = ctr + (corner-0.5f)*grain;\n\
         DustVertex o3;\n\
@@ -566,18 +572,38 @@ void axs_msd_setTransferConfig(CGRect from, uint32_t departDir, uint32_t arriveD
 // real tilted container's projected corners; using a plain rect there is why
 // the right half looked less slanted than the steady side window (log120:
 // real container m11=0.281 m14=-0.0003 m34=-0.0014, tilt=-31.2 deg).
-static float sMsdTransferSrcQuad[4][2] = {{0,0},{1,0},{1,1},{0,1}};
-static float sMsdTransferDstQuad[4][2] = {{0,0},{1,0},{1,1},{0,1}};
+// .281: solve the unique projective map taking the unit square to the given
+// quad (TL,TR,BR,BL). Coefficients are [ax,ay,tx, by? see below]:
+//   X = (c0*x + c1*y + c2) / (1 + c6*x + c7*y)
+//   Y = (c3*x + c4*y + c5) / (1 + c6*x + c7*y)
+// A bilinear map has the same 8 dof but different interior points; the real
+// container uses m34 perspective, so only this form matches it at every cell.
+static void axs_msd_solveProjective(const CGPoint q[4], float c[8]) {
+    double x0=q[0].x, y0=q[0].y, x1=q[1].x, y1=q[1].y;
+    double x2=q[2].x, y2=q[2].y, x3=q[3].x, y3=q[3].y;
+    c[2] = (float)x0;  c[5] = (float)y0;
+    double A1 = x2-x1, B1 = x2-x3, C1 = x1+x3-x0-x2;
+    double A2 = y2-y1, B2 = y2-y3, C2 = y1+y3-y0-y2;
+    double det = A1*B2 - A2*B1;
+    double g = 0.0, h = 0.0;
+    if (fabs(det) > 1e-9) {
+        g = (C1*B2 - C2*B1)/det;
+        h = (A1*C2 - A2*C1)/det;
+    }
+    c[6] = (float)g;  c[7] = (float)h;
+    c[0] = (float)(x1*(g+1.0)-x0);
+    c[1] = (float)(x3*(h+1.0)-x0);
+    c[3] = (float)(y1*(g+1.0)-y0);
+    c[4] = (float)(y3*(h+1.0)-y0);
+}
+static float sMsdTransferSrcProj[8] = {1,0,0, 0,1,0, 0,0};
+static float sMsdTransferDstProj[8] = {1,0,0, 0,1,0, 0,0};
 static BOOL sMsdTransferQuadValid = NO;
 void axs_msd_setTransferQuads(const CGPoint src[4], const CGPoint dst[4]);
 void axs_msd_setTransferQuads(const CGPoint src[4], const CGPoint dst[4]) {
     if (src == NULL || dst == NULL) return;
-    for (int i = 0; i < 4; i++) {
-        sMsdTransferSrcQuad[i][0] = (float)src[i].x;
-        sMsdTransferSrcQuad[i][1] = (float)src[i].y;
-        sMsdTransferDstQuad[i][0] = (float)dst[i].x;
-        sMsdTransferDstQuad[i][1] = (float)dst[i].y;
-    }
+    axs_msd_solveProjective(src, sMsdTransferSrcProj);
+    axs_msd_solveProjective(dst, sMsdTransferDstProj);
     sMsdTransferQuadValid = YES;
 }
 static BOOL sMsdTried = NO;
@@ -689,10 +715,9 @@ static __weak AXSMetalSandRenderer *sMsdActiveOpenRenderer = nil;
 static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
 
 @implementation AXSMetalSandRenderer {
-    // .279: transfer quads bound as a separate vertex buffer (TL,TR,BR,BL
-    // source then destination). Separate buffer avoids any MSL/C struct
-    // alignment drift in the existing uniform block.
-    float _quadBuf[8][2];
+    // .281: two solved projective maps (8 floats each) bound at buffer 1.
+    // Same 16-float footprint as the old 4-corner buffer.
+    float _projBuf[16];
 }
 
 - (BOOL)startWithTexture:(id<MTLTexture>)tex
@@ -747,12 +772,21 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
                           { (float)CGRectGetMaxX(dr), (float)CGRectGetMinY(dr) },
                           { (float)CGRectGetMaxX(dr), (float)CGRectGetMaxY(dr) },
                           { (float)CGRectGetMinX(dr), (float)CGRectGetMaxY(dr) }};
+        CGPoint srcQ[4], dstQ[4];
         for (int qi = 0; qi < 4; qi++) {
-            for (int qc = 0; qc < 2; qc++) {
-                _quadBuf[qi][qc] = sMsdTransferQuadValid ? sMsdTransferSrcQuad[qi][qc] : sq[qi][qc];
-                _quadBuf[qi + 4][qc] = sMsdTransferQuadValid ? sMsdTransferDstQuad[qi][qc] : dq[qi][qc];
-            }
+            srcQ[qi] = CGPointMake(sq[qi][0], sq[qi][1]);
+            dstQ[qi] = CGPointMake(dq[qi][0], dq[qi][1]);
         }
+        float sProj[8], dProj[8];
+        if (sMsdTransferQuadValid) {
+            memcpy(sProj, sMsdTransferSrcProj, sizeof(sProj));
+            memcpy(dProj, sMsdTransferDstProj, sizeof(dProj));
+        } else {
+            axs_msd_solveProjective(srcQ, sProj);
+            axs_msd_solveProjective(dstQ, dProj);
+        }
+        memcpy(_projBuf,      sProj, sizeof(sProj));
+        memcpy(_projBuf + 8,  dProj, sizeof(dProj));
     }
     // Grid = per-style base resolution scaled by the density slider.
     // Style 8 (sand) and open mode use the reference plugin's particle-count
@@ -877,7 +911,7 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
     // the flying edge-sand grains (openMode=3) -- no tiled quad carpeting that
     // read as a puzzle. openMode 4/5 shader branches are kept for reference.
     [enc setVertexBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
-    [enc setVertexBytes:_quadBuf length:sizeof(_quadBuf) atIndex:1];
+    [enc setVertexBytes:_projBuf length:sizeof(_projBuf) atIndex:1];
     // .156: the open fragment reads u.seed/u.time for the sparkle phase;
     // without this binding the whole shader failed to compile and BOTH
     // open and dissolve fell back to "no effect".
@@ -893,7 +927,7 @@ static id<MTLTexture> axs_msd_makeTexture(CGImageRef cg, id<MTLDevice> device);
         uint32_t savedOpen = _u.openMode;
         _u.openMode = 2u;
         [enc setVertexBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
-        [enc setVertexBytes:_quadBuf length:sizeof(_quadBuf) atIndex:1];
+        [enc setVertexBytes:_projBuf length:sizeof(_projBuf) atIndex:1];
         [enc setFragmentBytes:&_u length:sizeof(AXSMetalDustUniforms) atIndex:0];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle
                 vertexStart:0 vertexCount:6
