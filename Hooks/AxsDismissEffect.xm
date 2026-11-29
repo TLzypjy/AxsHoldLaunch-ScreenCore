@@ -2194,18 +2194,9 @@ static inline CGFloat axs_dock_smooth(CGFloat a, CGFloat b, CGFloat x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-// 与 shader axsTransferOrder 完全一致（mode 0..7）。
-static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
-    if (mode == 0u) return uy;
-    if (mode == 1u) return 1.0f - uy;
-    if (mode == 2u) return (ux + uy) * 0.5f;
-    if (mode == 3u) return ((1.0f - ux) + uy) * 0.5f;
-    if (mode == 4u) return (ux + (1.0f - uy)) * 0.5f;
-    if (mode == 5u) return ((1.0f - ux) + (1.0f - uy)) * 0.5f;
-    return ((1.0f - ux) + uy) * 0.5f;
-}
-// .282: Metal openMode=3 用的是 axsMiniOrder（见 AxsMetalSand.xm），它和
-// axs_dock_order 在同一 dir 下方向并不一致。mask 必须复刻 shader 的时钟，
+// .282: Metal openMode=3 用的是 axsMiniOrder（见 AxsMetalSand.xm）；旧的
+// axs_dock_order（mode 0..7）与它在同一 dir 下方向并不一致，已移除。
+// mask 必须复刻 shader 的时钟，
 // 否则真窗揭示前沿与粒子落点沿两条不同的斜线移动，看起来就是"半边角度不对"。
 static inline CGFloat axs_dock_miniOrder(CGFloat ux, CGFloat uy, uint32_t dir) {
     if (dir == 1u || dir == 2u) ux = 1.0f - ux;
