@@ -1,3 +1,16 @@
+beautify.285 变更（log126：聚合靠边半边比真实侧倾小、消散右半边比真实侧倾大）：
+- 根因：.284 的 quad 用常量 axs_dock_lastTiltRotation "算"出内层侧倾，
+  但真实侧窗的倾角由 ring 每帧写在 inner host 上；正向 forceTiltSync 后
+  ring 已倾斜宿主，driver 又 Concat 一次 tiltRotation → 真卡比粒子更斜；
+  反向 docked=NO，宿主被复位成正面，粒子仍用缓存的复合 quad → 反向更斜。
+- 修复 1：稳态 docked 态每帧实测 ring 倾斜后的 inner host 四角
+  （axs_dock_captureSteadyDockedQuad，convertPoint 穿过完整祖先链），
+  正向目标与反向源共用这组真实四角，不再用公式推算。
+- 修复 2：driver 写 inner host 前检测 base.m14/m34；若 ring 已倾斜则
+  原样保持，只对干净宿主叠加一次 tiltRotation，杜绝双重侧倾。
+- 大浮窗、粒子 shader、方向时钟、光晕抑制全部保持 .281 基线不动。
+  日志新增 DOCK STEADY quad 与 inner=%lu/%lu std=%d 标记。
+
 beautify.284 变更（log125：侧窗聚合/消散靠边缘半边侧倾仍回正一点——quad 只投影了容器单层，漏掉内部宿主那层 0.855）：
 - log125 铁证：稳态侧窗是【container tilt × inner 宿主 tilt】双层叠加——
   d=3 container m11=0.281 m34=-0.0014；d=4/d=5 UIView m11=0.855

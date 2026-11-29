@@ -2696,6 +2696,10 @@ static void axs_dock_dumpDockedTree(UIView *root) {
     } @catch (NSException *ignored) { }
 }
 
+// .285: forward-only declaration — steady docked quad is measured from the
+// real ring-tilted inner host (not recomputed from constants).
+static void axs_dock_captureSteadyDockedQuad(UIView *container);
+
 // .259: docked 态每帧把透视 tilt 施加到【SCFloatingContainerView 本体】——
 // DUMP2 铁证：可见 docked 卡片=container（App 场景内容在其内，d7 缩放 0.613），
 // item 只是「hidden UIView + 28x28 图标」的占位兄弟视图，tilt 它毫无视觉效果
@@ -2777,6 +2781,11 @@ void axs_dock_enforceDockedItemTilt(void) {
         container.layer.transform = want;
         axs_dock_containerLastWritten = want;
         axs_dock_containerLastWrittenValid = YES;
+        // .285: record the REAL steady side-window silhouette. The ring applies
+        // the inner tilt to the visual hosts on its own tick; projecting the
+        // host's bounds through the full ancestor chain gives the exact quad
+        // (container tilt x inner tilt) that both assembly and dissolve must use.
+        axs_dock_captureSteadyDockedQuad(container);
         static CFTimeInterval axs_dock_enforceLogAt = 0;
         BOOL logNow = (CACurrentMediaTime() - axs_dock_enforceLogAt > 1.0);
         if (logNow) {
@@ -2826,6 +2835,9 @@ void axs_dock_enforceDockedItemTilt(void) {
 // 作为 Metal transfer 的源/目标四边形，粒子与真实侧窗共用同一透视。
 static CGPoint axs_dock_lastDockedQuad[4];
 static BOOL axs_dock_lastDockedQuadValid = NO;
+// .285: measured from the real ring-tilted inner host in steady docked state.
+static CGPoint axs_dock_steadyDockedQuad[4];
+static BOOL axs_dock_steadyDockedQuadValid = NO;
 static void axs_dock_fillRectQuad(CGRect r, CGPoint q[4]) {
     q[0] = CGPointMake(CGRectGetMinX(r), CGRectGetMinY(r));
     q[1] = CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r));
@@ -2878,6 +2890,41 @@ static void axs_dock_projectCompoundedQuad(UIView *v, CATransform3D inner, CGPoi
         CGPoint p = axs_dock_applyTiltPoint(inner, local[i], c);
         @try { q[i] = (win != nil) ? [v convertPoint:p toView:win] : p; }
         @catch (NSException *ignored) { q[i] = p; }
+    }
+}
+
+// .285: the side window's real silhouette is NOT a constant formula — it is the
+// ring-tilted inner host projected through the whole hierarchy. Measuring it in
+// the steady docked state removes every assumption about which layer supplies
+// the tilt and how the two layers compose. Both directions then consume the
+// exact same quad, so assembly can no longer be flatter than the real card and
+// dissolve can no longer be steeper than it.
+static void axs_dock_captureSteadyDockedQuad(UIView *container) {
+    if (container == nil || container.window == nil) return;
+    NSArray *hosts = axs_dock_collectInnerHosts(container);
+    UIView *best = nil;
+    CGFloat bestArea = 0.0;
+    for (UIView *h in hosts) {
+        if (h == nil || h.layer == nil) continue;
+        CATransform3D t = h.layer.transform;
+        // Wait until the ring has actually applied the inner tilt this frame.
+        if (fabs((double)t.m14) < 1.0e-5 && fabs((double)t.m34) < 1.0e-5) continue;
+        CGFloat a = h.bounds.size.width * h.bounds.size.height;
+        if (a > bestArea) { bestArea = a; best = h; }
+    }
+    if (best == nil) return;
+    CGPoint q[4] = {{0}};
+    axs_dock_projectContainerQuad(best, q);
+    for (int i = 0; i < 4; i++) axs_dock_steadyDockedQuad[i] = q[i];
+    axs_dock_steadyDockedQuadValid = YES;
+    static CFTimeInterval lastLog = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastLog > 1.0) {
+        axs_dm_log(@"DOCK STEADY quad hosts=%lu best=%@ q=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f",
+                   (unsigned long)hosts.count, NSStringFromClass(best.class),
+                   q[0].x, q[0].y, q[1].x, q[1].y,
+                   q[2].x, q[2].y, q[3].x, q[3].y);
+        lastLog = now;
     }
 }
 
@@ -3132,13 +3179,19 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // 浮窗侧保持轴对齐矩形。缓存供反向消散复用（反向翻转时 container
         // 已是浮窗目标位，投影只能得到浮窗矩形）。
         CGPoint srcQuad[4] = {{0}}, dstQuad[4] = {{0}};
+        BOOL usedSteadyQuad = NO;
         if (toDock) {
             axs_dock_fillRectQuad(fromFrame, srcQuad);
-            // .284: 侧窗 quad 叠【container × inner】双层 tilt，复现稳态
-            // d=4 inner host 几何（log125：inner m11=0.855=cos31.2°）。
-            // inner 层用 enforce 每帧算出的常量，不再运行时抓 subview
-            //（.282 正向 inner=0/0 抓不到、反向抓到却冻结坏了浮窗）。
-            if (axs_dock_lastTiltRotationValid) {
+            // .285: prefer the quad MEASURED from the real steady side window.
+            // The .284 constant compound was mathematically close but still
+            // differed from the ring-tilted host by a few points; that showed up
+            // as "assembly edge flatter / dissolve edge steeper" because the two
+            // directions compared against different real states. One measured
+            // quad removes the disagreement entirely.
+            if (axs_dock_steadyDockedQuadValid) {
+                for (int qi = 0; qi < 4; qi++) dstQuad[qi] = axs_dock_steadyDockedQuad[qi];
+                usedSteadyQuad = YES;
+            } else if (axs_dock_lastTiltRotationValid) {
                 axs_dock_projectCompoundedQuad(container, axs_dock_lastTiltRotation, dstQuad);
             } else {
                 axs_dock_projectContainerQuad(container, dstQuad);
@@ -3146,7 +3199,13 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
             for (int qi = 0; qi < 4; qi++) axs_dock_lastDockedQuad[qi] = dstQuad[qi];
             axs_dock_lastDockedQuadValid = YES;
         } else {
-            if (axs_dock_lastDockedQuadValid) {
+            // Reverse source = the same measured side-window quad. Never derive
+            // it from the float container: at flip time that view already sits
+            // at the float frame and would give a rectangle.
+            if (axs_dock_steadyDockedQuadValid) {
+                for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_steadyDockedQuad[qi];
+                usedSteadyQuad = YES;
+            } else if (axs_dock_lastDockedQuadValid) {
                 for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_lastDockedQuad[qi];
             } else {
                 axs_dock_fillRectQuad(fromFrame, srcQuad);
@@ -3181,14 +3240,25 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // so the side card stays compound-tilted while it is revealed. Reverse
         // is intentionally excluded: its target is the big floating window.
         NSUInteger innerCount = 0;
+        NSUInteger innerAlreadyTilted = 0;
         if (toDock && axs_dock_lastTiltRotationValid) {
             NSArray *hosts = axs_dock_collectInnerHosts(container);
             NSArray *clean = axs_dock_transformsOf(hosts);
             NSMutableArray *tilted = [NSMutableArray arrayWithCapacity:clean.count];
             for (NSValue *v in clean) {
                 CATransform3D base = [v CATransform3DValue];
-                [tilted addObject:[NSValue valueWithCATransform3D:
-                    CATransform3DConcat(base, axs_dock_lastTiltRotation)]];
+                // .285: forceTiltSync() has already let the ring tilt these hosts
+                // when it sees the docked frame. Concatenating another tilt on top
+                // made the REAL revealed card steeper than the particle quad
+                // (user: "assembly near edge flatter than real"). Detect the
+                // perspective on the base and keep it as-is; only tilt a clean
+                // host. The result is exactly one inner tilt in either case.
+                BOOL already = (fabs((double)base.m14) > 1.0e-5
+                             || fabs((double)base.m34) > 1.0e-5);
+                if (already) innerAlreadyTilted++;
+                CATransform3D want = already ? base
+                    : CATransform3DConcat(base, axs_dock_lastTiltRotation);
+                [tilted addObject:[NSValue valueWithCATransform3D:want]];
             }
             driver.innerHostViews = (hosts.count > 0) ? hosts : nil;
             driver.innerHostBase = clean;
@@ -3239,7 +3309,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
                    @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
-                   @"lockM=%.4f,%.5f,%.5f inner=%lu cmpt=%d",
+                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu cmpt=%d std=%d",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
@@ -3247,7 +3317,9 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    axs_dock_lastDockedQuadValid ? 1 : 0,
                    driver.flightLockTransform.m11, driver.flightLockTransform.m14,
                    driver.flightLockTransform.m34, (unsigned long)innerCount,
-                   (toDock && axs_dock_lastTiltRotationValid) ? 1 : 0);
+                   (unsigned long)innerAlreadyTilted,
+                   (toDock && axs_dock_lastTiltRotationValid) ? 1 : 0,
+                   usedSteadyQuad ? 1 : 0);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
