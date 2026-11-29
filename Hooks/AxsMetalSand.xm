@@ -161,11 +161,6 @@ float axsTransferArrive(float2 unit, uint mode, float hf) {\n\
     float o = clamp(0.96*axsTransferOrder(unit, mode) + 0.04*hf, 0.0, 1.0);\n\
     return 0.38 + 0.56*o;\n\
 }\n\
-// .281: the true container is a PERSPECTIVE projection (m34 != 0). Bilinear\n\
-// interpolation of its 4 corners is NOT the same mapping: with the logged\n\
-// docked quad the midpoint is 1.4pt off and the error grows across x, which\n\
-// shows up as half the side window having a smaller tilt. Use the projective\n\
-// mapping solved on the CPU from the same 4 corners instead.\n\
 float2 axsQuadProject(constant float* c, float2 v) {\n\
     float den = 1.0f + c[6]*v.x + c[7]*v.y;\n\
     den = (abs(den) < 0.05f) ? ((den < 0.0f) ? -0.05f : 0.05f) : den;\n\
