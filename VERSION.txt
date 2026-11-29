@@ -1,11 +1,20 @@
-beautify.287 变更（log128 才是正确日志；.285 的反向 inner=0/0）：
-- log128：DOCK STEADY quad 与 .284 复合 quad 完全相同（350.0,72.3 … 415.8,267.3），
-  说明四角数值本身已对；残差来自宿主 tilt 状态：正向 inner=3/2（3 个宿主只有
-  2 个已带正确倾角），反向 inner=0/0（原生翻转后 collectInnerHosts 一个都抓不到）。
-- 修复：driver 优先使用 .286 缓存的稳态 host 对象（过滤仍在 container 树内的），
-  只有缓存为空时才回退到 collectInnerHosts；这样反向即使实时抓不到宿主，也能把
-  稳态侧倾矩阵写回去，点击瞬间不再变角度。缓存矩阵同时修掉正向第 3 个干净宿主。
-- 大浮窗揭示前 t=0.28 恢复 clean 的门禁保持 .286 不变。
+beautify.288 变更（log129：聚合靠边半边偏小、消散右半边偏大——跨帧不同源）：
+- 真正的根因：quad 和真窗揭示用的是【不同帧】的容器几何。
+  · forward 的 quad 取自 axs_dock_steadyDockedQuad（上一轮 dock 稳态缓存）；
+  · 真窗揭示用本帧 flip 的 container.layer.transform（driver.flightLockTransform）。
+  原生 dock base 每轮漂移：log129 lockM 0.2812 → 0.3123 → 0.3017，
+  而 quad 停在 350.0,72.3 / 341.6,68.0 → 永远慢一拍，靠边半边角度对不上。
+- 反向更明显：forward 聚合出 350.0,72.3，reverse 消散却用另一时刻实测的
+  341.6,68.0 → 视觉上右半边角度突然变大（用户实证）。
+- 修复（同源，只动侧窗 quad 来源）：
+  · forward：丢弃上一轮稳态缓存，改用本帧 axs_dock_projectCompoundedQuad(
+    container, axs_dock_lastTiltRotation) 现场投影——与 driver 锁定的
+    flightLockTransform、ring 写宿主的 tiltRotation 完全同源；结果同时缓存
+    到 axs_dock_lastDockedQuad。
+  · reverse：源 quad 优先复用该 forward live quad（同一条轮廓），
+    axs_dock_steadyDockedQuad 降级为首次启动无 forward 时的兜底。
+- 粒子 shader / 大浮窗 / 方向时钟 / 光晕抑制 / t=0.28 门禁全部保持 .287 不变。
+- 日志 quad 行新增 live=%d：forward 应为 1。
 
 beautify.286 变更（log127：聚合右半边仍差一点、点击侧窗瞬间角度变一下）：
 - 注意：log127 无 DOCK STEADY / std=1 / inner=x/y/x 标记，实际仍是 .284 包在跑。

@@ -3210,33 +3210,45 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // 已是浮窗目标位，投影只能得到浮窗矩形）。
         CGPoint srcQuad[4] = {{0}}, dstQuad[4] = {{0}};
         BOOL usedSteadyQuad = NO;
+        BOOL usedLiveQuad = NO;   // .288: forward quad from this flip frame's transform
         if (toDock) {
             axs_dock_fillRectQuad(fromFrame, srcQuad);
-            // .285: prefer the quad MEASURED from the real steady side window.
-            // The .284 constant compound was mathematically close but still
-            // differed from the ring-tilted host by a few points; that showed up
-            // as "assembly edge flatter / dissolve edge steeper" because the two
-            // directions compared against different real states. One measured
-            // quad removes the disagreement entirely.
-            if (axs_dock_steadyDockedQuadValid) {
-                for (int qi = 0; qi < 4; qi++) dstQuad[qi] = axs_dock_steadyDockedQuad[qi];
-                usedSteadyQuad = YES;
-            } else if (axs_dock_lastTiltRotationValid) {
+            // .288 ROOT-CAUSE FIX: the side-window quad MUST be projected from
+            // the container transform of THIS flip frame — the exact matrix the
+            // driver locks as flightLockTransform a few lines later. .285/.287
+            // used axs_dock_steadyDockedQuad, a value cached at the PREVIOUS
+            // dock steady frame. The native dock base drifts every cycle
+            // (log129: lockM 0.2812 -> 0.3123 -> 0.3017), so the cached quad is
+            // always one cycle behind the real view being revealed — the near
+            // edge looks flatter on assembly. Live compounded projection uses
+            // container.layer.transform via convertPoint (same as flightLock)
+            // x axs_dock_lastTiltRotation (same matrix ring writes on hosts),
+            // so the particle target and the revealed real card share one source.
+            if (axs_dock_lastTiltRotationValid) {
                 axs_dock_projectCompoundedQuad(container, axs_dock_lastTiltRotation, dstQuad);
+                usedLiveQuad = YES;
             } else {
                 axs_dock_projectContainerQuad(container, dstQuad);
             }
+            // Cache this live quad for reverse dissolve: it is the exact shape
+            // the side window was revealed at, so dissolve starts from the
+            // same silhouette the user just saw.
             for (int qi = 0; qi < 4; qi++) axs_dock_lastDockedQuad[qi] = dstQuad[qi];
             axs_dock_lastDockedQuadValid = YES;
         } else {
-            // Reverse source = the same measured side-window quad. Never derive
-            // it from the float container: at flip time that view already sits
-            // at the float frame and would give a rectangle.
-            if (axs_dock_steadyDockedQuadValid) {
+            // .288 ROOT-CAUSE FIX: reverse source must be the SAME quad the
+            // forward flight revealed the side window at — axs_dock_lastDockedQuad
+            // is now the LIVE projection captured at that forward flip frame.
+            // .285/.287 used axs_dock_steadyDockedQuad, measured at a DIFFERENT
+            // tick (log129: forward revealed 350.0,72.3 but reverse dissolved
+            // from 341.6,68.0), so the dissolving right edge looked steeper.
+            // Prefer the forward live quad; steady quad is only a first-launch
+            // fallback when no forward flight happened this session.
+            if (axs_dock_lastDockedQuadValid) {
+                for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_lastDockedQuad[qi];
+            } else if (axs_dock_steadyDockedQuadValid) {
                 for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_steadyDockedQuad[qi];
                 usedSteadyQuad = YES;
-            } else if (axs_dock_lastDockedQuadValid) {
-                for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_lastDockedQuad[qi];
             } else {
                 axs_dock_fillRectQuad(fromFrame, srcQuad);
             }
@@ -3371,7 +3383,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
                    @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
-                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu/%lu cmpt=%d std=%d rev=%d",
+                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu/%lu cmpt=%d std=%d rev=%d live=%d",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
@@ -3382,7 +3394,8 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    (unsigned long)innerAlreadyTilted, (unsigned long)innerSteady,
                    (toDock && axs_dock_lastTiltRotationValid) ? 1 : 0,
                    usedSteadyQuad ? 1 : 0,
-                   driver.restoreCleanAtReveal ? 1 : 0);
+                   driver.restoreCleanAtReveal ? 1 : 0,
+                   usedLiveQuad ? 1 : 0);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
