@@ -2222,6 +2222,9 @@ static inline CGFloat axs_dock_miniOrder(CGFloat ux, CGFloat uy, uint32_t dir) {
 // .259: 缩放等效矩阵——container tilt 作用于 App 尺寸 bounds 空间再被
 // dock 缩放 s 呈现；飞行 dock 侧层（内容已预缩放到 dock 尺寸）用
 // M'=S·M·S⁻¹（m14/m34 同乘 s）达到同一屏幕观感。
+// .282: defined below with the other dock quad helpers; declared here so the
+// flight driver can freeze/hand back every tilted inner host.
+static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms);
 @implementation AXSDockFlightDriver
 
 - (CGContextRef)makeSrcBmp {
