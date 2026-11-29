@@ -164,7 +164,7 @@ float axsTransferArrive(float2 unit, uint mode, float hf) {\n\
 // .281: the true container is a PERSPECTIVE projection (m34 != 0). Bilinear\n\
 // interpolation of its 4 corners is NOT the same mapping: with the logged\n\
 // docked quad the midpoint is 1.4pt off and the error grows across x, which\n\
-// shows up as \"half the side window has a smaller tilt\". Use the projective\n\
+// shows up as half the side window having a smaller tilt. Use the projective\n\
 // mapping solved on the CPU from the same 4 corners instead.\n\
 float2 axsQuadProject(constant float* c, float2 v) {\n\
     float den = 1.0f + c[6]*v.x + c[7]*v.y;\n\
