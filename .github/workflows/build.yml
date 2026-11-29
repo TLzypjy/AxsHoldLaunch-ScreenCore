@@ -827,7 +827,7 @@ jobs:
           echo "=== beautify.281 perspective-correct transfer map matches real tilted container ==="
           grep -Fq "constant float* projBuf [[buffer(1)]]" Hooks/AxsMetalSand.xm || { echo "quad vertex buffer missing"; exit 1; }
           grep -Fq "float2 axsQuadProject(constant float* c, float2 v)" Hooks/AxsMetalSand.xm || { echo "quad bilinear helper missing"; exit 1; }
-grep -Fq "axs_msd_solveProjective(const CGPoint q[4], float c[8])" Hooks/AxsMetalSand.xm || { echo "projective solver missing"; exit 1; }
+          grep -Fq "axs_msd_solveProjective(const CGPoint q[4], float c[8])" Hooks/AxsMetalSand.xm || { echo "projective solver missing"; exit 1; }
           grep -Fq "axsQuadProject(projBuf, mid)" Hooks/AxsMetalSand.xm || { echo "transfer source quad unwired"; exit 1; }
           grep -Fq "axsQuadProject(projBuf + 8, mid)" Hooks/AxsMetalSand.xm || { echo "transfer dest quad unwired"; exit 1; }
           grep -Fq "axs_dock_projectContainerQuad(container, dstQuad);" Hooks/AxsDismissEffect.xm || { echo "real container quad projection missing"; exit 1; }
