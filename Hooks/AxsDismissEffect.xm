@@ -2326,6 +2326,16 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
     self.savedMask = card.layer.mask;
     card.layer.mask = mask;
     self.realMask = mask;
+    // .289: freeze the real card completely. A native flip may still be running
+    // its CAAnimation on this layer: the tick locks the MODEL transform every
+    // frame, but the PRESENTATION layer keeps interpolating and the user sees
+    // the card drift mid-flight ("half side moves"). Remove every animation so
+    // the real view physically cannot move while the mask reveals it.
+    @try { [card.layer removeAllAnimations]; } @catch (NSException *ignored) { }
+    for (UIView *hv in self.innerHostViews) {
+        if (hv == nil || hv.layer == nil) continue;
+        @try { [hv.layer removeAllAnimations]; } @catch (NSException *ignored) { }
+    }
 }
 
 - (void)startWithWindow:(UIWindow *)window
@@ -2433,6 +2443,9 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
                 [CATransaction begin];
                 [CATransaction setDisableActions:YES];
                 lockLayer.transform = self.flightLockTransform;
+                // .289: whoever rewrote the model may also have attached an
+                // animation; kill it or the presentation keeps interpolating.
+                @try { [lockLayer removeAllAnimations]; } @catch (NSException *ignored) { }
                 [CATransaction commit];
             }
         }
@@ -2490,10 +2503,16 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
         }
         self.realMask = nil; self.savedMask = nil; self.realCard = nil;
         self.flightLockValid = NO;
-        // .283: hand the inner hosts back in their clean state; ring will
-        // re-apply tilt from its own base for the docked steady state.
+        // .289: hand the inner hosts back WITHOUT a visible flat frame.
+        // Forward ends on the just-revealed side window — restore the tilt
+        // matrices so ring resumes from exactly what the user is looking at
+        // (restoring clean here flashed the card face-on for a frame, the
+        // "half side moves" twitch at the end of assembly). Reverse ends on
+        // the floating window — clean is correct there.
         if (self.innerHostViews.count > 0) {
-            axs_dock_restoreTransforms(self.innerHostViews, self.innerHostBase);
+            axs_dock_restoreTransforms(self.innerHostViews,
+                                       self.toDock ? self.innerHostTilt
+                                                   : self.innerHostBase);
         }
         self.innerHostViews = nil; self.innerHostTilt = nil; self.innerHostBase = nil;
         if (self.srcLayer != nil) { @try { [self.srcLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.srcLayer = nil; }
@@ -3014,6 +3033,12 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         } else if (dockItem != nil && dockItem.layer.cornerRadius > 0.5f) {
             axs_dock_dockedRadius = dockItem.layer.cornerRadius;
         }
+        // .289: reset without implicit animation. A bare assignment here lets
+        // Core Animation interpolate tilted->identity over ~0.25s; combined
+        // with the flip still running the real card visibly swings instead of
+        // staying still. Everything commits in one disabled-action frame.
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
         if (toDock) {
             axs_dock_dockedState = YES;
             axs_dock_dockedStateAt = CACurrentMediaTime();
@@ -3037,6 +3062,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                 rootView.layer.transform = CATransform3DIdentity;   // 场景栈交还原生
             }
         }
+        [CATransaction commit];
         if (dockItem != nil && dockItem.window != nil) {
             // .261: 飞行期间隐藏原生 dock 通道（item）——它在聚合层之上会形成
             // 「第二个侧窗」（用户实测：真侧窗先弹出来，粒子再聚第二个）。
