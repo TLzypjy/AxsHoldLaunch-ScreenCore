@@ -2165,6 +2165,11 @@ static void axs_dm_install(NSString *name, const char *expectedSig, NSUInteger a
 // right half less slanted than the particle quad / steady side window.
 @property (nonatomic, assign) CATransform3D flightLockTransform;
 @property (nonatomic, assign) BOOL flightLockValid;
+// .282: freeze every tilted inner host as well — the visible card is the
+// compound of container tilt and these matrices, not the container alone.
+@property (nonatomic, strong) NSArray *innerHostViews;
+@property (nonatomic, strong) NSArray *innerHostTilt;
+@property (nonatomic, strong) NSArray *innerHostBase;
 @property (nonatomic, assign) BOOL toDock;   // .273: source glow fades out / target glow fades in
 - (void)startWithWindow:(UIWindow *)window
                 srcShot:(UIImage *)srcShot
@@ -2198,6 +2203,14 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
     if (mode == 4u) return (ux + (1.0f - uy)) * 0.5f;
     if (mode == 5u) return ((1.0f - ux) + (1.0f - uy)) * 0.5f;
     return ((1.0f - ux) + uy) * 0.5f;
+}
+// .282: Metal openMode=3 用的是 axsMiniOrder（见 AxsMetalSand.xm），它和
+// axs_dock_order 在同一 dir 下方向并不一致。mask 必须复刻 shader 的时钟，
+// 否则真窗揭示前沿与粒子落点沿两条不同的斜线移动，看起来就是"半边角度不对"。
+static inline CGFloat axs_dock_miniOrder(CGFloat ux, CGFloat uy, uint32_t dir) {
+    if (dir == 1u || dir == 2u) ux = 1.0f - ux;
+    if (dir == 2u || dir == 3u) uy = 1.0f - uy;
+    return (ux + uy) * 0.5f;
 }
 
 // .255: 飞行快照层的 dock 侧倾恢复【透视矩阵】——与 ring 的宿主 tilt
@@ -2346,7 +2359,7 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
         UInt8 *row = bytes + cy * bpr;
         for (NSUInteger cx = 0; cx < cols; cx++) {
             CGFloat ux = (cx + 0.5f) / (CGFloat)cols;
-            CGFloat order = axs_dock_order(ux, uy, dir);
+            CGFloat order = axs_dock_miniOrder(ux, uy, dir);
             CGFloat arrival = order * 0.66f + 0.30f;
             CGFloat a = axs_dock_smooth(arrival - 0.02f, arrival + 0.02f, t);
             UInt8 av = (UInt8)(a * 255.0f);
@@ -2377,6 +2390,12 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
                 lockLayer.transform = self.flightLockTransform;
                 [CATransaction commit];
             }
+        }
+        // .282: ring keeps rewriting the inner hosts from their clean base.
+        // Re-apply the flip-frame tilted matrices so the real card's compound
+        // perspective stays identical to the quad handed to Metal.
+        if (self.innerHostViews.count > 0) {
+            axs_dock_restoreTransforms(self.innerHostViews, self.innerHostTilt);
         }
         [self paintRealMask:t];
         if (t >= 1.0) [self paintRealMask:1.0];
@@ -2421,6 +2440,12 @@ static inline CGFloat axs_dock_order(CGFloat ux, CGFloat uy, uint32_t mode) {
         }
         self.realMask = nil; self.savedMask = nil; self.realCard = nil;
         self.flightLockValid = NO;
+        // .282: hand the inner hosts back in their clean (pre-tilt) state so
+        // ring can take ownership again without a double-tilt residue.
+        if (self.innerHostViews.count > 0) {
+            axs_dock_restoreTransforms(self.innerHostViews, self.innerHostBase);
+        }
+        self.innerHostViews = nil; self.innerHostTilt = nil; self.innerHostBase = nil;
         if (self.srcLayer != nil) { @try { [self.srcLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.srcLayer = nil; }
         self.srcMaskLayer = nil;
         if (self.dstLayer != nil) { @try { [self.dstLayer removeFromSuperlayer]; } @catch (NSException *ignored) { } self.dstLayer = nil; }
@@ -2759,6 +2784,72 @@ void axs_dock_enforceDockedItemTilt(void) {
 // 作为 Metal transfer 的源/目标四边形，粒子与真实侧窗共用同一透视。
 static CGPoint axs_dock_lastDockedQuad[4];
 static BOOL axs_dock_lastDockedQuadValid = NO;
+static CATransform3D axs_dock_lastDockedInnerTilt = {0};
+static BOOL axs_dock_lastDockedInnerTiltValid = NO;
+
+// .282: ring 的 applyTilt 把同一个 tiltRotation 写进 container 子树里的每个
+// 视觉宿主。真正可见的侧窗卡片 = Concat(containerTilt, innerHostTilt)，实测
+// 比 container 自身的投影更窄（84px vs 104px）、顶边更斜（27px vs 10px）。
+// .280 只冻结了 container 一层，flight 期间内部宿主回落到干净 base，聚合
+// 出来的左半边就"转正"了。这里同时抓倾斜态与干净态：前者飞行期冻结，
+// 后者 stop 时交还给 ring。
+static BOOL axs_dock_matrixHasTilt(CATransform3D t) {
+    return (fabs((double)t.m34) > 1e-7 || fabs((double)t.m14) > 1e-7);
+}
+static void axs_dock_collectInnerTiltViews(UIView *v, NSMutableArray *out, int depth) {
+    if (v == nil || out == nil || depth > 3) return;
+    for (UIView *sub in v.subviews) {
+        if (sub == nil || sub.layer == nil) continue;
+        if (sub.hidden || sub.alpha < 0.05f) continue;
+        if (axs_dock_matrixHasTilt(sub.layer.transform)) [out addObject:sub];
+        axs_dock_collectInnerTiltViews(sub, out, depth + 1);
+    }
+}
+static NSArray *axs_dock_transformsOf(NSArray *views) {
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:views.count];
+    for (UIView *v in views) {
+        if (v == nil || v.layer == nil) { [a addObject:[NSValue valueWithCATransform3D:CATransform3DIdentity]]; continue; }
+        [a addObject:[NSValue valueWithCATransform3D:v.layer.transform]];
+    }
+    return a;
+}
+static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
+    if (views.count != transforms.count) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSUInteger i = 0; i < views.count; i++) {
+        UIView *v = [views objectAtIndex:i];
+        if (v == nil || v.layer == nil) continue;
+        v.layer.transform = [[transforms objectAtIndex:i] CATransform3DValue];
+    }
+    [CATransaction commit];
+}
+// 把一个点按 CATransform3D（z=0，带 m14/m34 透视）绕中心变换，用于把
+// 内部宿主的 tilt 叠加到 container.bounds 四角上。
+static CGPoint axs_dock_applyTiltPoint(CATransform3D t, CGPoint p, CGPoint c) {
+    CGFloat x = p.x - c.x, y = p.y - c.y;
+    CGFloat dx = t.m11*x + t.m21*y + t.m41;
+    CGFloat dy = t.m12*x + t.m22*y + t.m42;
+    CGFloat w  = t.m14*x + t.m24*y + t.m44;
+    if (fabs((double)w) < 0.05) w = (w < 0) ? -0.05 : 0.05;
+    return CGPointMake(c.x + dx/w, c.y + dy/w);
+}
+static void axs_dock_projectCompoundedQuad(UIView *v, CATransform3D inner, CGPoint q[4]) {
+    CGRect b = (v != nil) ? v.bounds : CGRectZero;
+    CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    CGPoint local[4] = {
+        CGPointMake(CGRectGetMinX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMinY(b)),
+        CGPointMake(CGRectGetMaxX(b), CGRectGetMaxY(b)),
+        CGPointMake(CGRectGetMinX(b), CGRectGetMaxY(b)),
+    };
+    UIWindow *win = v.window;
+    for (int i = 0; i < 4; i++) {
+        CGPoint p = axs_dock_applyTiltPoint(inner, local[i], c);
+        @try { q[i] = (win != nil) ? [v convertPoint:p toView:win] : p; }
+        @catch (NSException *ignored) { q[i] = p; }
+    }
+}
 static void axs_dock_fillRectQuad(CGRect r, CGPoint q[4]) {
     q[0] = CGPointMake(CGRectGetMinX(r), CGRectGetMinY(r));
     q[1] = CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r));
@@ -2948,7 +3039,18 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         //        container+item（原生还原动画让位）-> 在 dock 矩形消散成粒子
         //        -> 飞到浮窗位 -> 揭示真实浮窗。
         BOOL preHid = NO;
+        // .282: 先记录内部视觉宿主的倾斜态（此刻还是稳态梯形），forceTiltOff
+        // 之后再把干净态记下来；飞行期冻结前者，stop 交还后者。
+        NSMutableArray *innerTiltViews = [NSMutableArray array];
+        axs_dock_collectInnerTiltViews(container, innerTiltViews, 0);
+        NSArray *innerTiltSaved = axs_dock_transformsOf(innerTiltViews);
+        NSArray *innerBaseSaved = nil;
+        CATransform3D innerTiltMain = CATransform3DIdentity;
+        if (innerTiltSaved.count > 0) {
+            innerTiltMain = [[innerTiltSaved objectAtIndex:0] CATransform3DValue];
+        }
         axs_ring_forceTiltOff();   // ring 宿主 tilt 抑制（若开关开着，避免叠加）
+        innerBaseSaved = axs_dock_transformsOf(innerTiltViews);
         if (axs_dock_containerBaseValid) {
             // 确定化：container transform 回 base（隐藏态下仅同步模型值）
             container.layer.transform = axs_dock_containerNativeBase;
@@ -3037,7 +3139,17 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         CGPoint srcQuad[4] = {{0}}, dstQuad[4] = {{0}};
         if (toDock) {
             axs_dock_fillRectQuad(fromFrame, srcQuad);
-            axs_dock_projectContainerQuad(container, dstQuad);
+            // .282: project the COMPOUND quad (container tilt x inner host tilt),
+            // otherwise the target particles land on a flatter/wider trapezoid
+            // than the real card and its left half reads as turned-to-front.
+            if (innerTiltSaved.count > 0) {
+                axs_dock_projectCompoundedQuad(container, innerTiltMain, dstQuad);
+                axs_dock_lastDockedInnerTilt = innerTiltMain;
+                axs_dock_lastDockedInnerTiltValid = YES;
+            } else {
+                axs_dock_projectContainerQuad(container, dstQuad);
+                axs_dock_lastDockedInnerTiltValid = NO;
+            }
             for (int qi = 0; qi < 4; qi++) axs_dock_lastDockedQuad[qi] = dstQuad[qi];
             axs_dock_lastDockedQuadValid = YES;
         } else {
@@ -3071,6 +3183,9 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // start, so realCard was nil, no mask was ever mounted, and the real
         // container simply popped to the target frame with the native flip.
         driver.realCard = container;
+        driver.innerHostViews = (innerTiltViews.count > 0) ? [innerTiltViews copy] : nil;
+        driver.innerHostTilt = innerTiltSaved;
+        driver.innerHostBase = innerBaseSaved;
         driver.toDock = toDock;   // .273: direction-aware ring/glow reveal
         [driver startWithWindow:win
                         srcShot:srcShot
@@ -3115,14 +3230,16 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
                    @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
-                   @"lockM=%.4f,%.5f,%.5f",
+                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
                    dstQuad[2].x, dstQuad[2].y, dstQuad[3].x, dstQuad[3].y,
                    axs_dock_lastDockedQuadValid ? 1 : 0,
                    driver.flightLockTransform.m11, driver.flightLockTransform.m14,
-                   driver.flightLockTransform.m34);
+                   driver.flightLockTransform.m34,
+                   (unsigned long)driver.innerHostViews.count,
+                   (unsigned long)innerBaseSaved.count);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,

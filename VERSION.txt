@@ -1,3 +1,21 @@
+beautify.282 变更（log123 + 视频实证：稳态侧窗是【容器 tilt × 内部宿主 tilt】双层叠加，聚合期只锁了容器一层）：
+- 视频像素测量：稳态侧窗 AABB 宽约 84px、顶边向右上抬升约 27px；
+  按 log123 `DOCK FLIGHT quad` 四角只投影 container 得到宽约 104px、
+  顶边抬升约 10px。差值正好是再叠一次同角度 tilt（cos31°≈0.855）。
+  聚合早期帧顶边几乎水平 => 内部宿主在 flip 后被 `forceTiltOff`
+  复位到干净 base，飞行期没有维持稳态侧倾，即用户所说「只做聚合、没算侧倾」。
+- 修复：
+  1) flip 前抓 container 子树里所有带 m14/m34 的内部视觉宿主及其倾斜矩阵，
+     `forceTiltOff` 后再抓干净 base；displayLink 每帧冻结倾斜态，
+     `stop` 时交还干净态给 ring。
+  2) 侧窗目标 quad 改为 `axs_dock_projectCompoundedQuad`：把内部宿主 tilt
+     先作用到 bounds 四角，再经 container 投影到 window；反向复用缓存。
+  3) mask 揭示时钟改用与 shader `axsMiniOrder` 完全相同的方向函数
+     `axs_dock_miniOrder`（此前两者同 dir 方向不一致，揭示前沿与粒子落点
+     沿两条不同斜线移动）。
+  4) `DOCK FLIGHT quad` 日志追加 `inner=x/y`，核对内部宿主是否抓到。
+- 未改：粒子数/网格、真窗逐格 mask 机制、光晕抑制、方向时钟参数。
+
 beautify.281 变更（.280 后「左半边角度跳变」：四边形内部插值从双线性改为透视映射）：
 - 用户 log122 + 视频：正向 `lockM=0.2812,-0.00028,-0.00143`、反向 `lockM=1.0000`
   (目标浮窗正面，正确)；`DOCK FLIGHT quad` 四角与 DUMP2 完全一致。

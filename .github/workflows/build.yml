@@ -1,4 +1,4 @@
-name: Build ScreenCore beautify.281 (rootless)
+name: Build ScreenCore beautify.282 (rootless)
 
 on:
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
       - name: Pin Package Version
         run: |
           # The final deliverable version is fixed; do NOT use 5.2.0-run_number.
-          VERSION="2.0.5+beautify.281"
+          VERSION="2.0.5+beautify.282"
           echo "Using version: $VERSION"
           sed -i '' "s/^Version: .*/Version: ${VERSION}/" control
 
@@ -120,7 +120,7 @@ jobs:
           find "$EXTRACT" -name "AxsHoldLaunch.plist" -exec cp {} ./repack/ \;
           ls -la ./repack
 
-      - name: Package 2.0.5+beautify.281 (dpkg-deb)
+      - name: Package 2.0.5+beautify.282 (dpkg-deb)
         env:
           AXS_DYLIB: ${{ github.workspace }}/repack/AxsHoldLaunch.dylib
         run: |
@@ -138,7 +138,7 @@ jobs:
           echo "=== dpkg-deb -I ==="
           dpkg-deb -I "$DEB"
           echo "=== version check ==="
-          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.281"
+          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.282"
           echo "=== package contents ==="
           dpkg-deb -c "$DEB"
           echo "=== bplist check (panel plist/strings) ==="
@@ -780,7 +780,7 @@ jobs:
           grep -Fq "axs_ring_armFlipHaloSuppress(1.6);" Hooks/AxsBeautifyRing.xm || { echo "flip halo window not armed on dock flip"; exit 1; }
           grep -Fq "glowInner.hidden = !showGlow || axs_ring_haloSuppressedNow();" Hooks/AxsBeautifyRing.xm || { echo "fresh driver glow not suppressed on attach"; exit 1; }
           grep -Fq "if (axs_ring_haloSuppressedNow()) {" Hooks/AxsBeautifyRing.xm || { echo "applyGlow tail not using suppress window"; exit 1; }
-          echo "=== beautify.281 container tilt purely docked-driven (side tilt from flight layers only) ==="
+          echo "=== beautify.282 container tilt purely docked-driven (side tilt from flight layers only) ==="
           ! grep -Fq "&& !axs_ring_tiltSuppress && !axs_ring_haloSuppressedNow();" Hooks/AxsBeautifyRing.xm || { echo "old force-front tilt gate still present"; exit 1; }
           ! grep -Fq "@property (nonatomic, assign) BOOL flightTiltHold;" Hooks/AxsBeautifyRing.xm || { echo "flight tilt hold field not removed"; exit 1; }
           ! grep -Fq "driver.flightTiltHold = YES;" Hooks/AxsBeautifyRing.xm || { echo "flight tilt hold still armed on flip"; exit 1; }
@@ -818,13 +818,20 @@ jobs:
           grep -Fq ".252: 隐藏真实容器（经原始 IMP，不触发 override 的 markGone/" Hooks/AxsDismissEffect.xm || { echo "flight hide comment missing"; exit 1; }
           grep -Fq "if (u.openMode == 3u) {" Hooks/AxsMetalSand.xm || { echo "shader transfer branch missing"; exit 1; }
           grep -Fq "float axsTransferOrder(float2 unit, uint mode)" Hooks/AxsMetalSand.xm || { echo "shader transfer order fn missing"; exit 1; }
-          echo "=== beautify.281 real container transform locked to particle quad ==="
+          echo "=== beautify.282 real container transform locked to particle quad ==="
           grep -Fq "@property (nonatomic, assign) CATransform3D flightLockTransform;" Hooks/AxsDismissEffect.xm || { echo "flight transform lock property missing"; exit 1; }
           grep -Fq "self.flightLockTransform = card.layer.transform;" Hooks/AxsDismissEffect.xm || { echo "flight transform capture missing"; exit 1; }
           grep -Fq "lockLayer.transform = self.flightLockTransform;" Hooks/AxsDismissEffect.xm || { echo "flight transform re-apply missing"; exit 1; }
           grep -Fq "self.flightLockValid = NO;" Hooks/AxsDismissEffect.xm || { echo "flight transform unlock missing"; exit 1; }
           grep -Fq "lockM=%.4f,%.5f,%.5f" Hooks/AxsDismissEffect.xm || { echo "flight transform log missing"; exit 1; }
-          echo "=== beautify.281 perspective-correct transfer map matches real tilted container ==="
+          echo "=== beautify.282 inner tilt hosts frozen + mask clock aligned ==="
+          grep -Fq "axs_dock_collectInnerTiltViews" Hooks/AxsDismissEffect.xm || { echo "inner tilt host collector missing"; exit 1; }
+          grep -Fq "axs_dock_projectCompoundedQuad" Hooks/AxsDismissEffect.xm || { echo "compound quad projection missing"; exit 1; }
+          grep -Fq "axs_dock_restoreTransforms(self.innerHostViews, self.innerHostTilt);" Hooks/AxsDismissEffect.xm || { echo "inner tilt freeze missing"; exit 1; }
+          grep -Fq "axs_dock_restoreTransforms(self.innerHostViews, self.innerHostBase);" Hooks/AxsDismissEffect.xm || { echo "inner tilt handback missing"; exit 1; }
+          grep -Fq "axs_dock_miniOrder(ux, uy, dir)" Hooks/AxsDismissEffect.xm || { echo "mask shader clock alignment missing"; exit 1; }
+          grep -Fq "lockM=%.4f,%.5f,%.5f inner=%lu/%lu" Hooks/AxsDismissEffect.xm || { echo "inner host log missing"; exit 1; }
+          echo "=== beautify.282 perspective-correct transfer map matches real tilted container ==="
           grep -Fq "constant float* projBuf [[buffer(1)]]" Hooks/AxsMetalSand.xm || { echo "quad vertex buffer missing"; exit 1; }
           grep -Fq "float2 axsQuadProject(constant float* c, float2 v)" Hooks/AxsMetalSand.xm || { echo "quad bilinear helper missing"; exit 1; }
           grep -Fq "axs_msd_solveProjective(const CGPoint q[4], float c[8])" Hooks/AxsMetalSand.xm || { echo "projective solver missing"; exit 1; }
@@ -1068,7 +1075,7 @@ jobs:
           echo "=== roothide (hidden-root) variant verification ==="
           RH_DEB=$(find ./packaging/out -name "*roothide*.deb" | head -n 1)
           test -n "$RH_DEB" || { echo "roothide deb missing"; exit 1; }
-          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.281"
+          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.282"
           # roothide bootstrap marker: Sileo installs arm64e directly, but pops
           # the "convert .deb" dialog for plain iphoneos-arm64 (rootless) debs.
           dpkg-deb -f "$RH_DEB" Architecture | grep -qx "iphoneos-arm64e" || { echo "roothide deb must be Architecture iphoneos-arm64e"; exit 1; }
