@@ -2176,6 +2176,10 @@ static void axs_dm_install(NSString *name, const char *expectedSig, NSUInteger a
 @property (nonatomic, strong) NSArray *innerHostViews;
 @property (nonatomic, strong) NSArray *innerHostTilt;
 @property (nonatomic, strong) NSArray *innerHostBase;
+// .286: reverse keeps the measured side tilt only while the side card dissolves;
+// the big floating window must be face-on before the first grain is revealed.
+@property (nonatomic, assign) BOOL restoreCleanAtReveal;
+@property (nonatomic, assign) BOOL innerHostCleanFromReveal;
 @property (nonatomic, assign) BOOL toDock;   // .273: source glow fades out / target glow fades in
 - (void)startWithWindow:(UIWindow *)window
                 srcShot:(UIImage *)srcShot
@@ -2432,9 +2436,16 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
                 [CATransaction commit];
             }
         }
-        // .283: forward only — keep the inner visual hosts at steady dock tilt.
+        // .285/.286: hold the inner hosts at the MEASURED steady dock tilt.
+        // Reverse uses that tilt only until t=0.28 (the shader's earliest
+        // arrival is 0.30); from then on the host is clean so the revealed
+        // floating window cannot inherit the side-card perspective (.282 bug).
         if (self.innerHostViews.count > 0) {
-            axs_dock_restoreTransforms(self.innerHostViews, self.innerHostTilt);
+            BOOL useClean = self.innerHostCleanFromReveal
+                         || (self.restoreCleanAtReveal && t >= 0.28f);
+            if (useClean) self.innerHostCleanFromReveal = YES;
+            axs_dock_restoreTransforms(self.innerHostViews,
+                                       useClean ? self.innerHostBase : self.innerHostTilt);
         }
         [self paintRealMask:t];
         if (t >= 1.0) [self paintRealMask:1.0];
@@ -2838,6 +2849,11 @@ static BOOL axs_dock_lastDockedQuadValid = NO;
 // .285: measured from the real ring-tilted inner host in steady docked state.
 static CGPoint axs_dock_steadyDockedQuad[4];
 static BOOL axs_dock_steadyDockedQuadValid = NO;
+// .286: keep the exact host objects and their tilted matrices so both the
+// forward reveal and the reverse dissolve can reproduce the real side card
+// instead of recomputing (or losing) the tilt at flip time.
+static NSArray *axs_dock_steadyHostViews = nil;
+static NSArray *axs_dock_steadyHostTransforms = nil;
 static void axs_dock_fillRectQuad(CGRect r, CGPoint q[4]) {
     q[0] = CGPointMake(CGRectGetMinX(r), CGRectGetMinY(r));
     q[1] = CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r));
@@ -2917,6 +2933,20 @@ static void axs_dock_captureSteadyDockedQuad(UIView *container) {
     axs_dock_projectContainerQuad(best, q);
     for (int i = 0; i < 4; i++) axs_dock_steadyDockedQuad[i] = q[i];
     axs_dock_steadyDockedQuadValid = YES;
+    // .286: remember the same hosts and their exact tilted matrices.
+    NSMutableArray *validHosts = [NSMutableArray array];
+    NSMutableArray *validTransforms = [NSMutableArray array];
+    for (UIView *h in hosts) {
+        if (h == nil || h.layer == nil) continue;
+        CATransform3D t = h.layer.transform;
+        if (fabs((double)t.m14) < 1.0e-5 && fabs((double)t.m34) < 1.0e-5) continue;
+        [validHosts addObject:h];
+        [validTransforms addObject:[NSValue valueWithCATransform3D:t]];
+    }
+    if (validHosts.count > 0) {
+        axs_dock_steadyHostViews = validHosts;
+        axs_dock_steadyHostTransforms = validTransforms;
+    }
     static CFTimeInterval lastLog = 0;
     CFTimeInterval now = CACurrentMediaTime();
     if (now - lastLog > 1.0) {
@@ -3236,33 +3266,52 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         // container simply popped to the target frame with the native flip.
         driver.realCard = container;
         driver.toDock = toDock;   // .273: direction-aware ring/glow reveal
-        // .283: forward only — apply the cached dock tilt to inner visual hosts
-        // so the side card stays compound-tilted while it is revealed. Reverse
-        // is intentionally excluded: its target is the big floating window.
+        // .286: hold the inner visual hosts at the EXACT tilt measured in the
+        // steady docked state. This is deliberately done in BOTH directions:
+        //   forward — the revealed side card must match the particle quad's
+        //             measured side geometry, not a recomputed approximation;
+        //   reverse — the side card must not snap flat when clicked. The tilt
+        //             is held only until t=0.28; before any grain can reveal
+        //             the float target (earliest arrival 0.30) the driver
+        //             restores clean transforms, so the big window stays
+        //             face-on (.282 regression cannot recur).
         NSUInteger innerCount = 0;
         NSUInteger innerAlreadyTilted = 0;
-        if (toDock && axs_dock_lastTiltRotationValid) {
-            NSArray *hosts = axs_dock_collectInnerHosts(container);
-            NSArray *clean = axs_dock_transformsOf(hosts);
-            NSMutableArray *tilted = [NSMutableArray arrayWithCapacity:clean.count];
-            for (NSValue *v in clean) {
-                CATransform3D base = [v CATransform3DValue];
-                // .285: forceTiltSync() has already let the ring tilt these hosts
-                // when it sees the docked frame. Concatenating another tilt on top
-                // made the REAL revealed card steeper than the particle quad
-                // (user: "assembly near edge flatter than real"). Detect the
-                // perspective on the base and keep it as-is; only tilt a clean
-                // host. The result is exactly one inner tilt in either case.
+        NSUInteger innerSteady = 0;
+        NSArray *hosts = axs_dock_collectInnerHosts(container);
+        NSArray *clean = axs_dock_transformsOf(hosts);
+        NSMutableArray *tilted = [NSMutableArray arrayWithCapacity:clean.count];
+        for (NSUInteger hi = 0; hi < hosts.count; hi++) {
+            UIView *h = [hosts objectAtIndex:hi];
+            CATransform3D base = [[clean objectAtIndex:hi] CATransform3DValue];
+            CATransform3D want = base;
+            BOOL fromSteady = NO;
+            for (NSUInteger si = 0; si < axs_dock_steadyHostViews.count; si++) {
+                if ([axs_dock_steadyHostViews objectAtIndex:si] == h
+                    && si < axs_dock_steadyHostTransforms.count) {
+                    want = [[axs_dock_steadyHostTransforms objectAtIndex:si] CATransform3DValue];
+                    fromSteady = YES;
+                    innerSteady++;
+                    break;
+                }
+            }
+            if (!fromSteady) {
+                // Fallback: no steady sample (first dock after launch). Keep an
+                // already-tilted base as-is; otherwise apply exactly one tilt.
                 BOOL already = (fabs((double)base.m14) > 1.0e-5
                              || fabs((double)base.m34) > 1.0e-5);
                 if (already) innerAlreadyTilted++;
-                CATransform3D want = already ? base
+                want = already ? base
                     : CATransform3DConcat(base, axs_dock_lastTiltRotation);
-                [tilted addObject:[NSValue valueWithCATransform3D:want]];
             }
-            driver.innerHostViews = (hosts.count > 0) ? hosts : nil;
+            [tilted addObject:[NSValue valueWithCATransform3D:want]];
+        }
+        if (hosts.count > 0
+            && (axs_dock_lastTiltRotationValid || axs_dock_steadyHostTransforms.count > 0)) {
+            driver.innerHostViews = hosts;
             driver.innerHostBase = clean;
             driver.innerHostTilt = tilted;
+            driver.restoreCleanAtReveal = !toDock;
             innerCount = driver.innerHostViews.count;
             axs_dock_restoreTransforms(driver.innerHostViews, driver.innerHostTilt);
         }
@@ -3309,7 +3358,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    srcCorner, dstCorner);
         axs_dm_log(@"DOCK FLIGHT quad src=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f "
                    @"dst=%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f cached=%d "
-                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu cmpt=%d std=%d",
+                   @"lockM=%.4f,%.5f,%.5f inner=%lu/%lu/%lu cmpt=%d std=%d rev=%d",
                    srcQuad[0].x, srcQuad[0].y, srcQuad[1].x, srcQuad[1].y,
                    srcQuad[2].x, srcQuad[2].y, srcQuad[3].x, srcQuad[3].y,
                    dstQuad[0].x, dstQuad[0].y, dstQuad[1].x, dstQuad[1].y,
@@ -3317,9 +3366,10 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
                    axs_dock_lastDockedQuadValid ? 1 : 0,
                    driver.flightLockTransform.m11, driver.flightLockTransform.m14,
                    driver.flightLockTransform.m34, (unsigned long)innerCount,
-                   (unsigned long)innerAlreadyTilted,
+                   (unsigned long)innerAlreadyTilted, (unsigned long)innerSteady,
                    (toDock && axs_dock_lastTiltRotationValid) ? 1 : 0,
-                   usedSteadyQuad ? 1 : 0);
+                   usedSteadyQuad ? 1 : 0,
+                   driver.restoreCleanAtReveal ? 1 : 0);
 
         __weak UIView *wcard = container;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,

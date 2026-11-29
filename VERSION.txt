@@ -1,3 +1,14 @@
+beautify.286 变更（log127：聚合右半边仍差一点、点击侧窗瞬间角度变一下）：
+- 注意：log127 无 DOCK STEADY / std=1 / inner=x/y/x 标记，实际仍是 .284 包在跑。
+- 进一步修复：稳态 docked 时不仅实测四角，还缓存真实 host 对象及其精确倾斜矩阵
+  （axs_dock_steadyHostViews / axs_dock_steadyHostTransforms）。
+- 正向聚合 driver 直接把这些缓存矩阵写回宿主，真实卡与粒子 quad 用同一组几何，
+  不再依赖 ring 是否及时倾斜、也不再二次 Concat。
+- 反向消散也用同一组缓存矩阵保持侧窗倾角，消除点击瞬间侧窗被 forceTiltOff 压平
+  的跳变；但只在 t<0.28 保持，粒子最早 0.30 到达前恢复 clean，大浮窗保持正面
+  （杜绝 .282 的梯形浮窗回归）。
+- 日志 quad 追加 inner=count/already/steady 与 rev=1。
+
 beautify.285 变更（log126：聚合靠边半边比真实侧倾小、消散右半边比真实侧倾大）：
 - 根因：.284 的 quad 用常量 axs_dock_lastTiltRotation "算"出内层侧倾，
   但真实侧窗的倾角由 ring 每帧写在 inner host 上；正向 forceTiltSync 后
