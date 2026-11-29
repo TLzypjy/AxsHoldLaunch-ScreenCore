@@ -3278,7 +3278,20 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         NSUInteger innerCount = 0;
         NSUInteger innerAlreadyTilted = 0;
         NSUInteger innerSteady = 0;
-        NSArray *hosts = axs_dock_collectInnerHosts(container);
+        // .287: log128 reverse shows inner=0/0 — after the native flip the
+        // float-sized container no longer passes axs_dock_collectInnerHosts,
+        // so relying on a fresh collect loses the side-card hosts exactly when
+        // the click happens. Use the steady-state cached host objects first;
+        // they are the same views that produced the measured quad.
+        NSMutableArray *hosts = [NSMutableArray array];
+        for (UIView *h in axs_dock_steadyHostViews) {
+            if (h == nil || h.window == nil || h.superview == nil) continue;
+            if (h.superview != container && ![h isDescendantOfView:container]) continue;
+            if (![hosts containsObject:h]) [hosts addObject:h];
+        }
+        if (hosts.count == 0) {
+            [hosts addObjectsFromArray:axs_dock_collectInnerHosts(container)];
+        }
         NSArray *clean = axs_dock_transformsOf(hosts);
         NSMutableArray *tilted = [NSMutableArray arrayWithCapacity:clean.count];
         for (NSUInteger hi = 0; hi < hosts.count; hi++) {
