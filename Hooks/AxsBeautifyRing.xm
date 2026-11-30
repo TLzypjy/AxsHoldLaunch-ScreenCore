@@ -2655,6 +2655,18 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         // 视觉宿主探测（节流 1s）：CONTENT/BACKGROUND 分支根，都不含 overlay。
         BOOL dockNow = axs_ring_containerIsDocked(container);
         BOOL dockFlipped = (dockNow != driver.lastDockSnap);
+        // .294 MULTI-WINDOW FIX: when another window's particle flight owns the
+        // single-flight renderer, do NOT consume this flip. Before .294 the
+        // flip was eaten here (lastDockSnap=dockNow) while axs_dockAssemblePlay
+        // was rejected by the global assembleInFlight guard -- so window B's
+        // float<->dock transfer was lost forever and its side card appeared
+        // with the native (unanimated) geometry. Keep dockFlipped latched by
+        // not updating lastDockSnap; the frame the flight ends we retry once.
+        if (dockFlipped && axs_dock_isAssembleInFlight()) {
+            axs_ring_log(@"ring tilt FLIP DEFERRED (another flight in progress) container=%@ docked=%d",
+                         axs_ring_nsDesc(container), dockNow ? 1 : 0);
+            dockFlipped = NO;
+        }
         if (dockFlipped) {
             // .278: 撤销 .277 的 flightTiltHold——它把反向浮窗目标也加了侧倾
             //（用户实测"大浮窗也被加上侧倾角度、角度对不上"）。侧窗侧倾只由

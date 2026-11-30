@@ -690,6 +690,7 @@ static CFAbsoluteTime axs_open_arcIconPosAt = 0;
 static IMP axs_open_orig_setHidden = NULL;   // NULL = not installed; (IMP)1 = class_addMethod super-forward
 static CFAbsoluteTime axs_dock_dockedStateAt = 0;   // .241: 进入 dock 态的时刻（.255 hook 的 settle 窗口也读）
 static BOOL axs_dock_assembleInFlight = NO;   // .249: 粒子聚合持有期间（.268 的吞窗门控也读）
+static unsigned long axs_dock_flightGeneration = 0;  // .294: 每次 flight 自增，定时器凭 token 清状态，防多窗口误清
 static BOOL axs_dock_dumpDoneForSession = NO;       // .258: 每次 dock 会话只转储一次
 // .259: 可见 docked 卡片=SCFloatingContainerView（DUMP2 铁证：item 只有占位
 // 图标，container 承载 App 场景内容）。tilt 施加到 container 本体，组合其
@@ -1011,6 +1012,8 @@ static void axs_open_playShockwave(UIWindow *win, CGPoint point) {
 
 // .188: wallpaper-cover state, declared before markGone which resets it.
 static BOOL axs_open_revealLive = NO;
+// .294: owner of revealLive -- markGone on a DIFFERENT card must not clear it.
+static __weak UIView *axs_open_revealLiveCard = nil;
 
 // .146: wipe driver association key (declared early so markGone can clear it)
 static char axs_open_wipeDriverKey;
@@ -1022,7 +1025,13 @@ static void axs_open_markGone(UIView *v) {
     objc_setAssociatedObject(v, &axs_open_goneKey, @(CACurrentMediaTime()),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // .188: a real hide/dismiss ends any wallpaper-cover reveal in flight.
-    axs_open_revealLive = NO;
+    // .294: only when THIS card owns the reveal -- a second window's hide
+    // must not clear the flag for a card whose real-reveal is still running
+    // (that left the container masked -> blank white floating card).
+    if (axs_open_revealLiveCard == nil || axs_open_revealLiveCard == v) {
+        axs_open_revealLive = NO;
+        axs_open_revealLiveCard = nil;
+    }
     // .200: a REAL close is explicit user intent -- expire BOTH loop
     // protection gates so the immediate close->reopen animates (log80:
     // reopen 1.3s after a close was eaten by the ownership window with
@@ -1374,6 +1383,7 @@ static void axs_open_pollStep(UIView *card, NSInteger polls, CGFloat duration,
             // .208: only live-reveal styles remain -- the card stays visible
             // the whole time; the mask hides it until each cell opens.
             axs_open_revealLive = YES;
+            axs_open_revealLiveCard = card;   // .294: owner for markGone guard
         } @catch (NSException *ignored) { }
         // .196: start the reveal mask on the renderer's EXACT clock so each
         // cell opens precisely when its dust grain lands.
@@ -1619,6 +1629,7 @@ static void axs_open_becameVisible(UIView *v) {
         // during the settle polls would be snapped back to hidden. Other
         // styles keep the unconditional reset; pollStep re-arms YES on cover.
         axs_open_revealLive = wantRealReveal;
+        axs_open_revealLiveCard = (wantRealReveal ? card : nil);  // .294: owner
         axs_open_assembleInFlight = YES;
         // .144: mark the card as owned from the FIRST frame. Every later
         // visibility event (our reveal, overlay cleanup, repeated present)
@@ -3504,6 +3515,7 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         }
 
         axs_dock_assembleInFlight = YES;
+        unsigned long myFlightGen = ++axs_dock_flightGeneration;  // .294: token for this flight
         axs_ring_setFlightReveal(toDock ? 1.0f : 0.0f);   // .273: no pre-tick halo pop
         axs_dm_log(@"DOCK FLIGHT play from=%@ to=%@ toDock=%d dep=%u arr=%u dur=%.2f dens=%.2f srcR=%.1f dstR=%.1f snap-src snap-dst",
                    NSStringFromCGRect(fromFrame), NSStringFromCGRect(toFrame),
@@ -3529,7 +3541,11 @@ void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toFrame, B
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                      (int64_t)((duration + 0.15) * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            axs_dock_assembleInFlight = NO;
+            // .294: only clear if still OUR flight -- a later window's flight
+            // must not be cancelled by this older timer.
+            if (axs_dock_flightGeneration == myFlightGen) {
+                axs_dock_assembleInFlight = NO;
+            }
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                                      (int64_t)((duration + 0.18) * NSEC_PER_SEC)),

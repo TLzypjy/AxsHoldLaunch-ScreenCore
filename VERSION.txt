@@ -1,10 +1,27 @@
 AxsHoldLaunch (ScreenCore 美化插件) 完整 Theos 工程源码
 
-版本：2.0.5+beautify.293
+版本：2.0.5+beautify.294
 
 内容：全部 .xm/.h/.m、Makefile、AxsHoldLaunchBuild.mk、build.sh、AxsHoldLaunch.plist、control、
      Hooks/、Headers/、Sources/、Preferences 面板 plist/strings（packaging/overlay/）、
      packaging/package_beautify.sh、基线 deb（packaging/base/）、GitHub Actions 工作流。
+
+beautify.294 变更（log134+两视频：两个侧窗来回转换后侧窗/浮窗都出问题）：
+- 症状：日志出现 3 个 app 侧窗（calculator/Preferences/Filza），12 次 DOCK FLIGHT 在
+  duration=1.15 内互相重叠；反向 from 一律写死 {{334,60}}，甚至出现 to Y=-103
+  （浮窗飞出屏幕）。视频 f120~f197 浮窗呼出后内容空白（半白卡）。
+- 根因（架构级，全局单例假设只有一个侧窗）：
+  1) ring flip 触发时 axs_dockAssemblePlay 被全局 assembleInFlight 互斥拒绝，
+     但 lastDockSnap 已消费该 flip -> 窗口 B 的转场永久丢失。
+  2) assembleInFlight 由单一定时器无条件清 NO -> A 的定时器误清 B 的飞行态。
+  3) open 侧 markGone(任意窗口) 把全局 revealLive 清 NO -> 正在 real-reveal 的
+     另一张卡失去 owner，mask 不揭示 -> 空白浮窗。
+- 修复（针对性低风险，3 处；不动粒子/shader/quad/方向时钟/光晕）：
+  1) ring flip：飞行中 defer 该 flip（不更新 lastDockSnap），飞行结束后下帧重试。
+  2) assembleInFlight：flight generation token，定时器仅清属于自己那次的状态。
+  3) revealLive：加 owner weak 指针，markGone 仅在属于该 card 时才清 flag。
+- 源码已隔离到这 3 处，非架构级全量重构（30+ 全局状态未全改），残余多窗口
+  极端场景仍可能出现，如需彻底解决需按 window/container 重构全部 dock 状态。
 
 beautify.293 变更（log133/视频：.292 freeze=1 仍闪一下——spring 的 fromValue 为 nil）：
 - 铁证：log133 .292 会话（line 1804+）里 position/bounds.origin/bounds.size 全部

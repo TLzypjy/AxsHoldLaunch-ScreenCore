@@ -1,4 +1,4 @@
-name: Build ScreenCore beautify.293 (rootless)
+name: Build ScreenCore beautify.294 (rootless)
 
 on:
   workflow_dispatch:
@@ -40,7 +40,7 @@ jobs:
       - name: Pin Package Version
         run: |
           # The final deliverable version is fixed; do NOT use 5.2.0-run_number.
-          VERSION="2.0.5+beautify.293"
+          VERSION="2.0.5+beautify.294"
           echo "Using version: $VERSION"
           sed -i '' "s/^Version: .*/Version: ${VERSION}/" control
 
@@ -120,7 +120,7 @@ jobs:
           find "$EXTRACT" -name "AxsHoldLaunch.plist" -exec cp {} ./repack/ \;
           ls -la ./repack
 
-      - name: Package 2.0.5+beautify.293 (dpkg-deb)
+      - name: Package 2.0.5+beautify.294 (dpkg-deb)
         env:
           AXS_DYLIB: ${{ github.workspace }}/repack/AxsHoldLaunch.dylib
         run: |
@@ -138,7 +138,7 @@ jobs:
           echo "=== dpkg-deb -I ==="
           dpkg-deb -I "$DEB"
           echo "=== version check ==="
-          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.293"
+          dpkg-deb -f "$DEB" Version | grep -qx "2.0.5+beautify.294"
           echo "=== package contents ==="
           dpkg-deb -c "$DEB"
           echo "=== bplist check (panel plist/strings) ==="
@@ -880,6 +880,13 @@ jobs:
           grep -Fq "freezePres = [self presentationLayer];" Hooks/AxsDismissEffect.xm || { echo "presentation-layer restore source missing"; exit 1; }
           grep -Fq "freezeFromVal = ([anim isKindOfClass:[CABasicAnimation class]])" Hooks/AxsDismissEffect.xm || { echo "fromValue fallback missing"; exit 1; }
           grep -Fq "CGSize s = (freezePres != nil) ? freezePres.bounds.size" Hooks/AxsDismissEffect.xm || { echo "bounds.size presentation restore missing"; exit 1; }
+          echo "=== beautify.294 multi-window: defer flip during other flight + generation token + revealLive owner ==="
+          grep -Fq "if (dockFlipped && axs_dock_isAssembleInFlight()) {" Hooks/AxsBeautifyRing.xm || { echo "ring flip defer missing"; exit 1; }
+          grep -Fq "static unsigned long axs_dock_flightGeneration = 0;" Hooks/AxsDismissEffect.xm || { echo "flight generation decl missing"; exit 1; }
+          grep -Fq "unsigned long myFlightGen = ++axs_dock_flightGeneration;" Hooks/AxsDismissEffect.xm || { echo "flight generation capture missing"; exit 1; }
+          grep -Fq "if (axs_dock_flightGeneration == myFlightGen) {" Hooks/AxsDismissEffect.xm || { echo "flight generation timer guard missing"; exit 1; }
+          grep -Fq "static __weak UIView *axs_open_revealLiveCard = nil;" Hooks/AxsDismissEffect.xm || { echo "revealLive owner decl missing"; exit 1; }
+          grep -Fq "if (axs_open_revealLiveCard == nil || axs_open_revealLiveCard == v) {" Hooks/AxsDismissEffect.xm || { echo "revealLive owner guard missing"; exit 1; }
           echo "=== beautify.291 mask is alpha=0 before mount (no unmasked flip-snap frame) ==="
           grep -Fq "static CGImageRef axs_dock_clearMaskImage(void)" Hooks/AxsDismissEffect.xm || { echo "clear mask image helper missing"; exit 1; }
           grep -Fq "kCGImageAlphaPremultipliedLast" Hooks/AxsDismissEffect.xm || { echo "clear mask alpha channel missing"; exit 1; }
@@ -1130,7 +1137,7 @@ jobs:
           echo "=== roothide (hidden-root) variant verification ==="
           RH_DEB=$(find ./packaging/out -name "*roothide*.deb" | head -n 1)
           test -n "$RH_DEB" || { echo "roothide deb missing"; exit 1; }
-          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.293"
+          dpkg-deb -f "$RH_DEB" Version | grep -qx "2.0.5+beautify.294"
           # roothide bootstrap marker: Sileo installs arm64e directly, but pops
           # the "convert .deb" dialog for plain iphoneos-arm64 (rootless) debs.
           dpkg-deb -f "$RH_DEB" Architecture | grep -qx "iphoneos-arm64e" || { echo "roothide deb must be Architecture iphoneos-arm64e"; exit 1; }

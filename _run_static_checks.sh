@@ -482,6 +482,13 @@ echo "=== beautify.291 ring stops writing during flight (single writer = driver)
 grep -Fq "BOOL axs_dock_isAssembleInFlight(void)" Hooks/AxsDismissEffect.xm || { echo "flight-state export missing"; exit 1; }
 grep -Fq "extern BOOL axs_dock_isAssembleInFlight(void);" Hooks/AxsBeautifyRing.xm || { echo "ring flight-state decl missing"; exit 1; }
 grep -Fq "if (axs_dock_isAssembleInFlight()) return;" Hooks/AxsBeautifyRing.xm || { echo "ring flight gate missing"; exit 1; }
+echo "=== beautify.294 multi-window: defer flip during other flight + generation token + revealLive owner ==="
+grep -Fq "if (dockFlipped && axs_dock_isAssembleInFlight()) {" Hooks/AxsBeautifyRing.xm || { echo "ring flip defer missing"; exit 1; }
+grep -Fq "static unsigned long axs_dock_flightGeneration = 0;" Hooks/AxsDismissEffect.xm || { echo "flight generation decl missing"; exit 1; }
+grep -Fq "unsigned long myFlightGen = ++axs_dock_flightGeneration;" Hooks/AxsDismissEffect.xm || { echo "flight generation capture missing"; exit 1; }
+grep -Fq "if (axs_dock_flightGeneration == myFlightGen) {" Hooks/AxsDismissEffect.xm || { echo "flight generation timer guard missing"; exit 1; }
+grep -Fq "static __weak UIView *axs_open_revealLiveCard = nil;" Hooks/AxsDismissEffect.xm || { echo "revealLive owner decl missing"; exit 1; }
+grep -Fq "if (axs_open_revealLiveCard == nil || axs_open_revealLiveCard == v) {" Hooks/AxsDismissEffect.xm || { echo "revealLive owner guard missing"; exit 1; }
 echo "=== beautify.291 mask is alpha=0 before mount (no unmasked flip-snap frame) ==="
 echo "=== beautify.293 pre-flight docked-item model restored from presentation layer (spring fromValue is nil) ==="
 grep -Fq "BOOL freezeItemModel = NO;" Hooks/AxsDismissEffect.xm || { echo "freeze item model flag missing"; exit 1; }
