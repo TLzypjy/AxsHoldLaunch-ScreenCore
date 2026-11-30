@@ -1,10 +1,19 @@
 AxsHoldLaunch (ScreenCore 美化插件) 完整 Theos 工程源码
 
-版本：2.0.5+beautify.290
+版本：2.0.5+beautify.291
 
 内容：全部 .xm/.h/.m、Makefile、AxsHoldLaunchBuild.mk、build.sh、AxsHoldLaunch.plist、control、
      Hooks/、Headers/、Sources/、Preferences 面板 plist/strings（packaging/overlay/）、
      packaging/package_beautify.sh、基线 deb（packaging/base/）、GitHub Actions 工作流。
+
+beautify.291 变更（侧窗特写视频：点击侧窗那帧"回正一下"的最后一处根因）：
+- 特写证据：f48→f49 侧窗从侧倾(103x284)瞬间回正变大(112x380)；日志反向
+  lockM=1.0000。机制：installLayers 挂载新 mask 时 contents=nil（等于不遮），
+  紧接 removeAllAnimations 把 flip 的 presentation 跳到 model(identity)，
+  空窗那一帧真卡可见 → 侧窗被看到瞬间转正变大。
+- 修复：mask 挂载前先播种 alpha=0 的 CGImage（axs_dock_clearMaskImage），
+  真卡从第一帧就被遮住，transform 跳变不可见；paintRealMask:0 无缝接管。
+  不碰 quad/粒子 shader/方向时钟/光晕/.290 ring gate。
 
 beautify.290 变更（log130：.289 的 removeAllAnimations 没压住"半边动一下"）：
 - 真根因：两个 CADisplayLink 每帧写同一批 host layer 的 MODEL transform——

@@ -2303,6 +2303,25 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
     return card;
 }
 
+// .291: build a fully-clear (alpha=0) mask image. A freshly created CALayer
+// with contents=nil means "no mask" — the real card stays fully visible. During
+// the gap between mounting the mask and paintRealMask:0, removeAllAnimations
+// snaps the flip's presentation transform to its model (identity on reverse),
+// so the side card visibly snaps flat ("dòng yīxià"). Seeding the mask with
+// alpha=0 from the very first frame hides the card before any transform write.
+static CGImageRef axs_dock_clearMaskImage(void) {
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    if (cs == NULL) return NULL;
+    CGContextRef c = CGBitmapContextCreate(NULL, 4, 4, 8, 16, cs,
+                                            (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (c == NULL) return NULL;
+    CGContextClearRect(c, CGRectMake(0, 0, 4, 4));  // all channels 0 -> alpha=0 -> masked out
+    CGImageRef img = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return img;
+}
+
 - (void)installLayersWithSrcFrame:(CGRect)srcFrame dstFrame:(CGRect)dstFrame {
     // .271: TRUE-VIEW mask. Mount a per-cell bitmap mask directly on the real
     // container's layer. No snapshot layers, no grey fan. The real view keeps
@@ -2323,6 +2342,15 @@ static void axs_dock_restoreTransforms(NSArray *views, NSArray *transforms) {
     CALayer *mask = [CALayer layer];
     mask.frame = card.layer.bounds;
     mask.contentsGravity = kCAGravityResize;
+    // .291: seed alpha=0 BEFORE the mask is mounted and before any animation
+    // removal. Otherwise contents=nil means "unmasked" and the flip's model
+    // snap (identity on reverse) is visible for a frame as the side window
+    // snapping flat — exactly the "dòng yīxià" in the close-up video.
+    CGImageRef clearImg = axs_dock_clearMaskImage();
+    if (clearImg != NULL) {
+        mask.contents = (__bridge id)clearImg;
+        CGImageRelease(clearImg);
+    }
     self.savedMask = card.layer.mask;
     card.layer.mask = mask;
     self.realMask = mask;
