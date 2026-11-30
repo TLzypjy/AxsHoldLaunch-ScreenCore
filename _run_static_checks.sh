@@ -442,12 +442,12 @@ grep -Fq "axs_dock_order(ux, uy, dir)" Hooks/AxsDismissEffect.xm || { echo "orig
 if grep -Fq "axs_dock_miniOrder" Hooks/AxsDismissEffect.xm; then echo "regressed mask clock present"; exit 1; fi
 grep -Fq "axs_dock_projectCompoundedQuad" Hooks/AxsDismissEffect.xm || { echo "compound quad missing"; exit 1; }
 grep -Fq "lockM=%.4f,%.5f,%.5f inner=%lu" Hooks/AxsDismissEffect.xm || { echo "inner host log missing"; exit 1; }
-echo "=== beautify.289 side quad uses compounded container+inner tilt ==="
+echo "=== beautify.290 side quad uses compounded container+inner tilt ==="
 grep -Fq "static CGPoint axs_dock_applyTiltPoint" Hooks/AxsDismissEffect.xm || { echo "tilt point projector missing"; exit 1; }
 grep -Fq "axs_dock_projectCompoundedQuad(container, axs_dock_lastTiltRotation, dstQuad);" Hooks/AxsDismissEffect.xm || { echo "compound side quad projection missing"; exit 1; }
 grep -Fq "axs_dock_projectContainerQuad(container, dstQuad);" Hooks/AxsDismissEffect.xm || { echo "face-on float quad fallback missing"; exit 1; }
 grep -Fq "cmpt=%d" Hooks/AxsDismissEffect.xm || { echo "compound marker log missing"; exit 1; }
-echo "=== beautify.289 steady side quad measured from the real ring-tilted host ==="
+echo "=== beautify.290 steady side quad measured from the real ring-tilted host ==="
 grep -Fq "static CGPoint axs_dock_steadyDockedQuad[4];" Hooks/AxsDismissEffect.xm || { echo "steady quad cache missing"; exit 1; }
 grep -Fq "static void axs_dock_captureSteadyDockedQuad(UIView *container)" Hooks/AxsDismissEffect.xm || { echo "steady quad capture missing"; exit 1; }
 grep -Fq "axs_dock_captureSteadyDockedQuad(container);" Hooks/AxsDismissEffect.xm || { echo "steady quad capture not wired to enforce"; exit 1; }
@@ -456,7 +456,7 @@ grep -Fq "for (int qi = 0; qi < 4; qi++) srcQuad[qi] = axs_dock_steadyDockedQuad
 grep -Fq "BOOL already = (fabs((double)base.m14) > 1.0e-5" Hooks/AxsDismissEffect.xm || { echo "already-tilted host detection missing"; exit 1; }
 grep -Fq "want = already ? base" Hooks/AxsDismissEffect.xm || { echo "double inner tilt guard missing"; exit 1; }
 grep -Fq "cmpt=%d std=%d" Hooks/AxsDismissEffect.xm || { echo "steady quad marker log missing"; exit 1; }
-echo "=== beautify.289 exact steady host matrices drive both directions ==="
+echo "=== beautify.290 exact steady host matrices drive both directions ==="
 grep -Fq "static NSArray *axs_dock_steadyHostViews = nil;" Hooks/AxsDismissEffect.xm || { echo "steady host cache missing"; exit 1; }
 grep -Fq "static NSArray *axs_dock_steadyHostTransforms = nil;" Hooks/AxsDismissEffect.xm || { echo "steady host transform cache missing"; exit 1; }
 grep -Fq "[validTransforms addObject:[NSValue valueWithCATransform3D:t]];" Hooks/AxsDismissEffect.xm || { echo "steady host transforms not recorded"; exit 1; }
@@ -464,20 +464,24 @@ grep -Fq "driver.restoreCleanAtReveal = !toDock;" Hooks/AxsDismissEffect.xm || {
 grep -Fq "self.restoreCleanAtReveal && t >= 0.28f" Hooks/AxsDismissEffect.xm || { echo "reverse clean switch missing"; exit 1; }
 grep -Fq "useClean ? self.innerHostBase : self.innerHostTilt" Hooks/AxsDismissEffect.xm || { echo "reverse host restore path missing"; exit 1; }
 grep -Fq "inner=%lu/%lu/%lu cmpt=%d std=%d rev=%d" Hooks/AxsDismissEffect.xm || { echo "host source marker log missing"; exit 1; }
-echo "=== beautify.289 cached hosts survive reverse collectInnerHosts=0 ==="
+echo "=== beautify.290 cached hosts survive reverse collectInnerHosts=0 ==="
 grep -Fq "for (UIView *h in axs_dock_steadyHostViews)" Hooks/AxsDismissEffect.xm || { echo "cached hosts not used before collect"; exit 1; }
 grep -Fq "[hosts addObjectsFromArray:axs_dock_collectInnerHosts(container)];" Hooks/AxsDismissEffect.xm || { echo "collect fallback missing"; exit 1; }
-echo "=== beautify.289 quad shares this flip frame transform with the real card ==="
+echo "=== beautify.290 quad shares this flip frame transform with the real card ==="
 grep -Fq "axs_dock_projectCompoundedQuad(container, axs_dock_lastTiltRotation, dstQuad);" Hooks/AxsDismissEffect.xm || { echo "forward live compounded quad missing"; exit 1; }
 grep -Fq "usedLiveQuad = YES;" Hooks/AxsDismissEffect.xm || { echo "forward live marker missing"; exit 1; }
 grep -q "srcQuad\[qi\] = axs_dock_lastDockedQuad\[qi\]" Hooks/AxsDismissEffect.xm || { echo "reverse does not reuse forward live quad"; exit 1; }
 grep -Fq "cmpt=%d std=%d rev=%d live=%d" Hooks/AxsDismissEffect.xm || { echo "live marker log missing"; exit 1; }
 grep -Fq "usedLiveQuad ? 1 : 0);" Hooks/AxsDismissEffect.xm || { echo "live marker log arg missing"; exit 1; }
-echo "=== beautify.289 the real card cannot move: animations killed, no-anim resets, direction-aware stop ==="
+echo "=== beautify.290 the real card cannot move: animations killed, no-anim resets, direction-aware stop ==="
 grep -Fq "@try { [card.layer removeAllAnimations]; } @catch (NSException *ignored) { }" Hooks/AxsDismissEffect.xm || { echo "card animation kill missing"; exit 1; }
 grep -Fq "@try { [lockLayer removeAllAnimations]; } @catch (NSException *ignored) { }" Hooks/AxsDismissEffect.xm || { echo "tick animation kill missing"; exit 1; }
 grep -Fq ".289: reset without implicit animation" Hooks/AxsDismissEffect.xm || { echo "no-anim reset block missing"; exit 1; }
 grep -Fq "self.toDock ? self.innerHostTilt" Hooks/AxsDismissEffect.xm || { echo "direction-aware stop restore missing"; exit 1; }
+echo "=== beautify.290 ring stops writing during flight (single writer = driver) ==="
+grep -Fq "BOOL axs_dock_isAssembleInFlight(void)" Hooks/AxsDismissEffect.xm || { echo "flight-state export missing"; exit 1; }
+grep -Fq "extern BOOL axs_dock_isAssembleInFlight(void);" Hooks/AxsBeautifyRing.xm || { echo "ring flight-state decl missing"; exit 1; }
+grep -Fq "if (axs_dock_isAssembleInFlight()) return;" Hooks/AxsBeautifyRing.xm || { echo "ring flight gate missing"; exit 1; }
 if grep -Fq "dstQuad[qi] = axs_dock_steadyDockedQuad[qi];" Hooks/AxsDismissEffect.xm; then echo "forward still uses stale steady quad"; exit 1; fi
 echo "=== beautify.279 projected transfer quads match real tilted container ==="
 grep -Fq "constant float* projBuf [[buffer(1)]]" Hooks/AxsMetalSand.xm || { echo "quad vertex buffer missing"; exit 1; }

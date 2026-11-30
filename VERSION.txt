@@ -1,10 +1,20 @@
 AxsHoldLaunch (ScreenCore 美化插件) 完整 Theos 工程源码
 
-版本：2.0.5+beautify.289
+版本：2.0.5+beautify.290
 
 内容：全部 .xm/.h/.m、Makefile、AxsHoldLaunchBuild.mk、build.sh、AxsHoldLaunch.plist、control、
      Hooks/、Headers/、Sources/、Preferences 面板 plist/strings（packaging/overlay/）、
      packaging/package_beautify.sh、基线 deb（packaging/base/）、GitHub Actions 工作流。
+
+beautify.290 变更（log130：.289 的 removeAllAnimations 没压住"半边动一下"）：
+- 真根因：两个 CADisplayLink 每帧写同一批 host layer 的 MODEL transform——
+  ring.applyTilt 用当前 tiltRotation、driver.dockFlightTick 用稳态缓存矩阵，
+  交替覆盖 → 半边抖动。removeAllAnimations 只清 presentation 动画，挡不住
+  model 被改写。log130 正向 inner=3/2/0（2个已倾斜、1个干净）正是特征。
+- 修复：导出 axs_dock_isAssembleInFlight()，ring.applyTilt 在 dockFlipped 触发块
+  之后整段 gate——飞行期间 ring 不写任何 host transform/几何，真实卡唯一写者
+  是 driver。触发帧 inFlight 尚为 NO 仍能启动飞行；driver stop 后 ring 恢复接管。
+- quad/shader/方向时钟/光晕全部不动。
 
 beautify.289 变更（用户反馈：聚合和消散时真实窗口都有"半边动一下"，要求窗口全程不动）：
 - 根因：真实卡被 4 个写入点搬动——

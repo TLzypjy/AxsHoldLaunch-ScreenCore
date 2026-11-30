@@ -2751,6 +2751,14 @@ static UIView *axs_dock_findContainerInWindow(UIWindow *win) {
     return nil;
 }
 
+// .290: ring 端查询飞行态——飞行期间 ring.applyTilt 必须整段停手，真实卡的
+// transform 只能由 driver.dockFlightTick 独占写入。否则两个 CADisplayLink
+// 每帧交替写同一批 host（ring 用当前 tiltRotation、driver 用稳态缓存矩阵），
+// 视觉上就是「半边动一下」——removeAllAnimations 锁不住 model 被反复改写。
+BOOL axs_dock_isAssembleInFlight(void) {
+    return axs_dock_assembleInFlight;
+}
+
 void axs_dock_enforceDockedItemTilt(void) {
     @try {
         // .267: 飞行期间 ENFORCE 完全让位——画面由「src 消散层 + 粒子 + dst

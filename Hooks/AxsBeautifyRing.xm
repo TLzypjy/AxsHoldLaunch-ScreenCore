@@ -14,6 +14,10 @@ extern void axs_dockAssemblePlay(UIView *container, CGRect fromFrame, CGRect toF
 extern void axs_dock_enforceDockedItemTilt(void);
 // .241: dock 态前 5s 请求加速宿主探测（实现于 AxsDismissEffect.xm，同一 dylib）。
 extern BOOL axs_dock_probeBoost(void);
+// .290: flight-in-progress gate — while the particle flight owns the real card,
+// ring.applyTilt must not touch any host transform (two display links writing
+// the same layer each frame is the "half side twitch").
+extern BOOL axs_dock_isAssembleInFlight(void);
 
 // ---------------------------------------------------------------------------
 // 美化 · 光圈外框 (ring frame, beautify.19) — 稳定圆角矩形描边 + 整框 mask 半径
@@ -2739,6 +2743,21 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
         }
         // .238: 每帧同步 docked item 的 tilt（自门控，非 dock 态为 no-op）。
         axs_dock_enforceDockedItemTilt();
+
+        // .290: flight owns the real card — ring must not write ANY host
+        // transform or geometry while the particle flight is running. Before
+        // this gate, ring.applyTilt and driver.dockFlightTick were two display
+        // links writing the SAME host layers every frame with DIFFERENT matrices
+        // (ring: live tiltRotation; driver: steady cached matrices). They
+        // alternated per frame, so one half of the card visibly twitched
+        // ("半边动一下") and removeAllAnimations could not help — the MODEL
+        // value itself was being overwritten, not just an animation. The
+        // flip-trigger block above runs on the frame inFlight is still NO, so
+        // it still starts the flight; every later frame returns here until the
+        // driver stops and hands the card back. No snapshot/layout/tilt state
+        // is touched — just the per-frame writes.
+        if (axs_dock_isAssembleInFlight()) return;
+
         // .241: dock 态前 5s 探测节流 1s→0.1s——原生为侧窗态新建的内容子视图
         // 即刻进入 tilt 宿主集，杜绝「正面 2~3s 后才侧倾」。
         NSTimeInterval probeInterval = axs_dock_probeBoost() ? 0.1 : 1.0;
