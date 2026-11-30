@@ -1819,10 +1819,47 @@ static BOOL axs_open_touchIsOnFloatingWindow(UIView *touchView) {
 }
 
 static IMP axs_open_orig_sendEvent = NULL;
+// .227-spring2: remembers whether the CURRENT touch sequence began on the
+// floating/docked window subtree. Used to keep the intercept window disarmed
+// for the ENTIRE gesture, not just the frame we happen to sample.
+static BOOL axs_open_touchSeqOnFloating = NO;
 static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
+    // -----------------------------------------------------------------
+    // PHASE 1 (BEFORE orig sendEvent): disarm the OPEN intercept window
+    // as soon as a touch lands on the floating/docked window.
+    // Log evidence (sc-dismiss-effect): the native spring is added ~60ms
+    // AFTER touch-began, inside the original sendEvent's gesture dispatch.
+    // The old .227-spring cleared only on touch-up AFTER calling orig --
+    // by then the spring had already been swallowed and the window snapped.
+    // Clearing here, before orig runs, catches that spring.
+    // -----------------------------------------------------------------
+    @try {
+        if (event != nil && [event type] == UIEventTypeTouches) {
+            UITouch *t0 = [event allTouches].anyObject;
+            if (t0 != nil) {
+                UITouchPhase ph0 = [t0 phase];
+                if (ph0 == UITouchPhaseBegan) {
+                    UIView *v0 = [t0 view];
+                    axs_open_touchSeqOnFloating = axs_open_touchIsOnFloatingWindow(v0);
+                    if (axs_open_touchSeqOnFloating) {
+                        if (axs_open_interceptUntil > 0) {
+                            axs_dm_log(@"OPEN spring: BEGAN on floating subtree, disarm intercept (was +%.2fs)",
+                                       axs_open_interceptUntil - CACurrentMediaTime());
+                        }
+                        axs_open_interceptUntil = 0.0;
+                    }
+                } else if (ph0 == UITouchPhaseEnded && axs_open_touchSeqOnFloating) {
+                    // hold the window clear through the end of this gesture
+                    axs_open_interceptUntil = 0.0;
+                }
+            }
+        }
+    } @catch (NSException *ignored) { }
+
     if (axs_open_orig_sendEvent != NULL) {
         ((void (*)(id, SEL, UIEvent *))axs_open_orig_sendEvent)(self, _cmd, event);
     }
+
     @try {
         if (event == nil || [event type] != UIEventTypeTouches) return;
         UITouch *t = [event allTouches].anyObject;
@@ -1833,6 +1870,15 @@ static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
         if ([t phase] == UITouchPhaseBegan) {
             axs_open_touchBeganPos = loc;
             axs_open_touchBeganAt = CACurrentMediaTime();
+            // .227-spring2 FALLBACK: at this point (after orig sendEvent)
+            // UIKit has hitTested the touch, so touchView is reliable here.
+            // The native spring is added ~60ms LATER, so clearing now still
+            // beats it. PHASE 1 may have missed because touch.view was nil
+            // before dispatch -- this is the guaranteed backstop.
+            if (axs_open_touchIsOnFloatingWindow(touchView)) {
+                axs_open_touchSeqOnFloating = YES;
+                axs_open_interceptUntil = 0.0;
+            }
             // .193: read-only probe -- dump hit view chain + capture icon pixels
             axs_probe_dumpTOJBClasses();
             axs_probe_dumpTouchChain(touchView);
@@ -1842,20 +1888,17 @@ static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
             CGFloat held = CACurrentMediaTime() - axs_open_touchBeganAt;
             CGFloat moved = hypotf((float)(loc.x - axs_open_touchBeganPos.x),
                                    (float)(loc.y - axs_open_touchBeganPos.y));
-            // .227-spring: DOCK (float->side) and UNDOCK (side->float) touches
-            // land on the floating container / docked-item subtree. Leave the
-            // OPEN intercept window DISARMED so ScreenCore's native spring runs
-            // and the window animates instead of snapping. Also cancel any
-            // window left armed by a previous ARC tap so it cannot swallow the
-            // spring added right after this touch-up.
-            if (axs_open_touchIsOnFloatingWindow(touchView)) {
+            // .227-spring2: DOCK/UNDOCK gestures began on the floating subtree
+            // -> keep intercept disarmed (already done in PHASE 1, repeated
+            // here is harmless). Any OTHER touch-up (ARC icon / menu) still
+            // arms the window for the OPEN particle assemble, unchanged.
+            if (axs_open_touchSeqOnFloating
+                || axs_open_touchIsOnFloatingWindow(touchView)) {
                 axs_open_interceptUntil = 0.0;
             } else {
                 // .124: arm the animation-clamp window EARLY. The ARC tap ->
                 // menu -> present sequence adds the native animations BEFORE
                 // becameVisible runs, so arming only there missed them (.123).
-                // The hook matches by layer delegate class name, so no card
-                // pointer is needed yet.
                 axs_open_interceptUntil = CACurrentMediaTime() + 5.0;
             }
             // a long press (>=0.15s hold, matches the ARC trigger duration
@@ -1864,6 +1907,7 @@ static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
                 axs_open_arcIconPos = axs_open_touchBeganPos;
                 axs_open_arcIconPosAt = CACurrentMediaTime();
             }
+            axs_open_touchSeqOnFloating = NO;
         }
     } @catch (NSException *ignored) { }
 }

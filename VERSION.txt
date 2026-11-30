@@ -1,3 +1,21 @@
+beautify.227-spring2 变更（.227-spring 实测仍旧单帧跳变，日志 sc-dismiss-effect(1) 定位时序错位）：
+- 证据：日志 1796060729.431 TOUCH hitView=SCDockedFloatingItemView（手指按在侧窗上），
+  仅 64ms 后 1796060729.495 就 CASpringAnimation key=position 被 OPEN hook 吞掉；
+  另一处 SCFloatingCornerGestureRegionView（→SCFloatingContainerView）同样 67ms 后被吞。
+  视频逐帧：4 个转换点 f023/f056/f081/f107 全部单帧完成（帧差 27~30，其余 <2），无中间帧无回弹。
+- 真正根因：dock/undock 的原生 spring 是在 touch-BEGAN 之后约 60ms（orig sendEvent 的手势分发
+  内部）由 ScreenCore 添加的；而 .227-spring 只在 touch-ENDED 才清零 interceptUntil，且清零发生在
+  调用 orig sendEvent 之后——两次错位，spring 早被吞掉才轮到清零，窗口只能瞬间跳变。
+- 修复（仅动 AxsDismissEffect.xm 的 sendEvent，不动粒子/Dismiss/shader/quad/tilt/光晕）：
+  1) 新增 axs_open_touchSeqOnFloating 序列标志：按下瞬间判定落点是否在浮窗/侧窗子树，整段手势保持。
+  2) PHASE 1：在调用 orig sendEvent 之前，touch-BEGAN 命中浮窗子树即清零 interceptUntil（并留日志
+     "BEGAN on floating subtree, disarm intercept"）。
+  3) PHASE 2 兜底：orig sendEvent 之后 UIKit 已完成 hitTest、touchView 可靠，这里再次判定命中即清零——
+     因为 spring 在 ~60ms 之后才添加，此刻清零仍赶得上（覆盖 PHASE 1 时 touch.view 可能为 nil 的情况）。
+  4) touch-ENDED：本手势始于浮窗子树则保持清零，否则（ARC 图标/菜单点击）照旧 arm 5s 呼出粒子窗口，
+     OPEN 粒子链路完全不变。
+- CI 断言同步新增 spring2 关键标记（序列标志/PHASE 1/BEGAN 判定/PHASE 2 兜底）。
+
 beautify.227-spring 变更（视频 bf895...：浮窗↔侧窗原生弹簧动画丢失）：
 - 现象：浮窗→侧窗、侧窗→浮窗都是瞬间跳变，没有原生弹簧过渡（原来的插件有）。
 - 根因：axs_open_sendEvent 在任意 touch-up 都无条件 arm 一个 5s 拦截窗口
