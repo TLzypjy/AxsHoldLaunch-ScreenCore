@@ -1795,50 +1795,62 @@ static void axs_open_addAnimation(id self, SEL _cmd, CAAnimation *anim, NSString
                         d = nil; a = nil;
                     });
                 }
-                // .292: THE FIX. UIKit sets the layer MODEL to the animation's
-                // destination BEFORE addAnimation:forKey: is called; the
-                // interpolation lives only in the presentation layer. Swallowing
-                // the animation means interpolation never happens, so the model
-                // (float geometry) shows instantly -- the side card jumps flat
-                // and grows in the ~0.14s before the flight driver hides it.
-                // Restore the model back to the animation's fromValue (the
-                // steady side-window geometry) so the item stays perfectly
-                // still until the driver takes over. Scoped to the pre-flight
-                // docked-item subtree only (freezeItemModel).
-                if (freezeItemModel && [anim isKindOfClass:[CABasicAnimation class]]) {
-                    id fromVal = [(CABasicAnimation *)anim fromValue];
-                    if (fromVal != nil) {
-                        [CATransaction begin];
-                        [CATransaction setDisableActions:YES];
-                        @try {
-                            CALayer *ly = (CALayer *)self;
-                            if ([key isEqualToString:@"position"]
-                                && [fromVal isKindOfClass:[NSValue class]]) {
-                                ly.position = [fromVal CGPointValue];
-                            } else if ([key isEqualToString:@"opacity"]
-                                && [fromVal isKindOfClass:[NSNumber class]]) {
-                                ly.opacity = [fromVal floatValue];
-                            } else if ([key isEqualToString:@"bounds.origin"]
-                                && [fromVal isKindOfClass:[NSValue class]]) {
-                                CGRect b = ly.bounds;
-                                b.origin = [fromVal CGPointValue];
-                                ly.bounds = b;
-                            } else if ([key isEqualToString:@"bounds.size"]
-                                && [fromVal isKindOfClass:[NSValue class]]) {
-                                CGRect b = ly.bounds;
-                                b.size = [fromVal CGSizeValue];
-                                ly.bounds = b;
-                            } else if ([key isEqualToString:@"transform"]
-                                && [fromVal isKindOfClass:[NSValue class]]) {
-                                ly.transform = [fromVal CATransform3DValue];
-                            }
-                        } @catch (NSException *ignored) { }
-                        [CATransaction commit];
-                    }
+                // .293: THE REAL FIX. log133 .292 session shows freeze=1 on all
+                // four springs, yet the card still snaps flat/large for one
+                // frame (video f112 -> f113). Root cause: the .292 restore was
+                // gated on anim.fromValue != nil, but UIKit's CASpringAnimation
+                // leaves fromValue nil (it starts from the presentation layer).
+                // So the restore never ran and the model stayed at the float
+                // destination geometry. Restore from the presentation layer's
+                // CURRENT value instead -- that is the true on-screen side
+                // window geometry (position/bounds/tilt) at tap time. anim's
+                // fromValue is kept only as a fallback when non-nil.
+                id freezeFromVal = nil;
+                CALayer *freezePres = nil;
+                if (freezeItemModel) {
+                    freezePres = [self presentationLayer];
+                    freezeFromVal = ([anim isKindOfClass:[CABasicAnimation class]])
+                                  ? [(CABasicAnimation *)anim fromValue] : nil;
+                    [CATransaction begin];
+                    [CATransaction setDisableActions:YES];
+                    @try {
+                        CALayer *ly = (CALayer *)self;
+                        if ([key isEqualToString:@"position"]) {
+                            CGPoint p = (freezePres != nil) ? freezePres.position
+                                      : ((freezeFromVal != nil && [freezeFromVal isKindOfClass:[NSValue class]])
+                                         ? [freezeFromVal CGPointValue] : ly.position);
+                            ly.position = p;
+                        } else if ([key isEqualToString:@"opacity"]) {
+                            CGFloat o = (freezePres != nil) ? freezePres.opacity
+                                      : ((freezeFromVal != nil && [freezeFromVal isKindOfClass:[NSNumber class]])
+                                         ? [freezeFromVal floatValue] : ly.opacity);
+                            ly.opacity = o;
+                        } else if ([key isEqualToString:@"bounds.origin"]) {
+                            CGPoint o = (freezePres != nil) ? freezePres.bounds.origin
+                                      : ((freezeFromVal != nil && [freezeFromVal isKindOfClass:[NSValue class]])
+                                         ? [freezeFromVal CGPointValue] : ly.bounds.origin);
+                            CGRect b = ly.bounds;
+                            b.origin = o;
+                            ly.bounds = b;
+                        } else if ([key isEqualToString:@"bounds.size"]) {
+                            CGSize s = (freezePres != nil) ? freezePres.bounds.size
+                                      : ((freezeFromVal != nil && [freezeFromVal isKindOfClass:[NSValue class]])
+                                         ? [freezeFromVal CGSizeValue] : ly.bounds.size);
+                            CGRect b = ly.bounds;
+                            b.size = s;
+                            ly.bounds = b;
+                        } else if ([key isEqualToString:@"transform"]
+                            && freezePres != nil) {
+                            ly.transform = freezePres.transform;
+                        }
+                    } @catch (NSException *ignored) { }
+                    [CATransaction commit];
                 }
-                axs_dm_log(@"OPEN native animation replaced anim=%@ key=%@ freeze=%d",
+                axs_dm_log(@"OPEN native animation replaced anim=%@ key=%@ freeze=%d from=%d pres=%d",
                            NSStringFromClass([anim class]), key ?: @"nil",
-                           freezeItemModel ? 1 : 0);
+                           freezeItemModel ? 1 : 0,
+                           freezeFromVal != nil ? 1 : 0,
+                           freezePres != nil ? 1 : 0);
                 return;   // swallowed -- the native animation never executes
                 }   // .250: end of (isDockItem || containerAnimWindow)
             }

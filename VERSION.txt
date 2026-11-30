@@ -1,10 +1,22 @@
 AxsHoldLaunch (ScreenCore 美化插件) 完整 Theos 工程源码
 
-版本：2.0.5+beautify.292
+版本：2.0.5+beautify.293
 
 内容：全部 .xm/.h/.m、Makefile、AxsHoldLaunchBuild.mk、build.sh、AxsHoldLaunch.plist、control、
      Hooks/、Headers/、Sources/、Preferences 面板 plist/strings（packaging/overlay/）、
      packaging/package_beautify.sh、基线 deb（packaging/base/）、GitHub Actions 工作流。
+
+beautify.293 变更（log133/视频：.292 freeze=1 仍闪一下——spring 的 fromValue 为 nil）：
+- 铁证：log133 .292 会话（line 1804+）里 position/bounds.origin/bounds.size 全部
+  freeze=1，说明 freeze 分支确实进入；视频 f112→f113 侧窗仍瞬间变直角/去光晕/变大，
+  f114 恢复。CASpringAnimation 的 fromValue 通常为 nil（UIKit 起点取自 presentation）。
+- 根因：.292 的恢复以 `if (fromVal != nil)` 为门，spring 动画下 fromVal==nil → 恢复整段
+  被跳过 → layer MODEL 停在浮窗终点几何 → 侧窗在 driver 接管前闪一帧浮窗几何。
+- 修复：恢复值改从 [self presentationLayer] 当前值取（屏幕真实的侧窗稳态几何，含侧倾），
+  anim.fromValue 仅作非 nil 时的 fallback；position/bounds.origin/bounds.size/opacity/transform
+  全覆盖。诊断日志加 from=%d pres=%d 供下次核对。仅作用于反向起飞前 docked-item 子树，
+  正向 quad/粒子 shader/方向时钟/光晕/宿主矩阵/.290 ring gate/.291 mask 全未动。
+- 注意：log133 前半段（line 1~1803）是重启前的旧版会话（无 freeze= 字段），后半段才是 .292。
 
 beautify.292 变更（log132/视频：点击侧窗起飞前那 0.14s 仍"回正变大一下"）：
 - 铁证：日志 2012.224 TOUCH(SCDockedFloatingItemView)，2012.234~236 DOCK SWALLOW
