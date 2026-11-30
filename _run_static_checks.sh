@@ -483,6 +483,13 @@ grep -Fq "BOOL axs_dock_isAssembleInFlight(void)" Hooks/AxsDismissEffect.xm || {
 grep -Fq "extern BOOL axs_dock_isAssembleInFlight(void);" Hooks/AxsBeautifyRing.xm || { echo "ring flight-state decl missing"; exit 1; }
 grep -Fq "if (axs_dock_isAssembleInFlight()) return;" Hooks/AxsBeautifyRing.xm || { echo "ring flight gate missing"; exit 1; }
 echo "=== beautify.291 mask is alpha=0 before mount (no unmasked flip-snap frame) ==="
+echo "=== beautify.292 pre-flight docked-item model restored from animation fromValue (no snap-flat before driver) ==="
+grep -Fq "BOOL freezeItemModel = NO;" Hooks/AxsDismissEffect.xm || { echo "freeze item model flag missing"; exit 1; }
+grep -Fq "freezeItemModel = YES;" Hooks/AxsDismissEffect.xm || { echo "freeze item model arming missing"; exit 1; }
+grep -Fq "if (freezeItemModel && [anim isKindOfClass:[CABasicAnimation class]])" Hooks/AxsDismissEffect.xm || { echo "freeze item model gate missing"; exit 1; }
+grep -Fq "id fromVal = [(CABasicAnimation *)anim fromValue];" Hooks/AxsDismissEffect.xm || { echo "animation fromValue restore missing"; exit 1; }
+grep -Fq "ly.position = [fromVal CGPointValue];" Hooks/AxsDismissEffect.xm || { echo "position model restore missing"; exit 1; }
+grep -Fq "b.size = [fromVal CGSizeValue];" Hooks/AxsDismissEffect.xm || { echo "bounds.size model restore missing"; exit 1; }
 grep -Fq "static CGImageRef axs_dock_clearMaskImage(void)" Hooks/AxsDismissEffect.xm || { echo "clear mask image helper missing"; exit 1; }
 grep -Fq "kCGImageAlphaPremultipliedLast" Hooks/AxsDismissEffect.xm || { echo "clear mask alpha channel missing"; exit 1; }
 grep -Fq "CGImageRef clearImg = axs_dock_clearMaskImage();" Hooks/AxsDismissEffect.xm || { echo "clear mask not created at mount"; exit 1; }

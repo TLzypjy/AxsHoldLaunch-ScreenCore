@@ -1,10 +1,22 @@
 AxsHoldLaunch (ScreenCore 美化插件) 完整 Theos 工程源码
 
-版本：2.0.5+beautify.291
+版本：2.0.5+beautify.292
 
 内容：全部 .xm/.h/.m、Makefile、AxsHoldLaunchBuild.mk、build.sh、AxsHoldLaunch.plist、control、
      Hooks/、Headers/、Sources/、Preferences 面板 plist/strings（packaging/overlay/）、
      packaging/package_beautify.sh、基线 deb（packaging/base/）、GitHub Actions 工作流。
+
+beautify.292 变更（log132/视频：点击侧窗起飞前那 0.14s 仍"回正变大一下"）：
+- 铁证：日志 2012.224 TOUCH(SCDockedFloatingItemView)，2012.234~236 DOCK SWALLOW
+  position/bounds.origin/bounds.size，2012.374 DOCK FLIGHT 才 play（晚 140ms）。
+- 根因：.240 的 superlayer 回溯吞动画分支仍以 axs_dock_dockedState 为门（.268 只修了
+  直接 delegate 分支）。点击侧窗时 dockedState=YES、assembleInFlight=NO，App 的还原
+  弹簧在飞行接管前被吞。UIKit 在 addAnimation 之前已把 layer MODEL 设为终点（浮窗几何），
+  插值只存在于 presentation；吞掉动画=插值不发生=model 直接显终点，侧窗瞬间回正变大。
+- 修复：吞动画后，仅对飞行前 docked-item 子树（freezeItemModel），把 layer model 从动画
+  fromValue（侧窗稳态几何）恢复回来：position/bounds.origin/bounds.size/opacity 四项。
+  item 在 driver 接管前保持绝对静止，飞行照旧由 mask 揭示；completion 仍手动补发。
+  不碰正向 quad/粒子 shader/方向时钟/光晕/宿主矩阵/.290 ring gate/.291 mask 种子。
 
 beautify.291 变更（侧窗特写视频：点击侧窗那帧"回正一下"的最后一处根因）：
 - 特写证据：f48→f49 侧窗从侧倾(103x284)瞬间回正变大(112x380)；日志反向

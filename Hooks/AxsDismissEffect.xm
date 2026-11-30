@@ -1741,12 +1741,24 @@ static void axs_open_addAnimation(id self, SEL _cmd, CAAnimation *anim, NSString
                 && strstr(object_getClassName(delegate), "DockedFloatingItem") != NULL);
             // .240: 原生动画常加在 item 的内容子层上（delegate 类名不是
             // DockedFloatingItem）——沿 superlayer 回溯判定是否处于 item 子树。
+            // .292 ROOT-CAUSE FIX: in the ~0.14s gap between the reverse tap and
+            // the flight driver taking over, the App's restore spring is added
+            // here (dockedState=YES, assembleInFlight=NO). UIKit sets the layer
+            // MODEL to the destination (float geometry) BEFORE addAnimation, so
+            // merely swallowing leaves presentation at the model -> the side
+            // card snaps flat/large before particles run (log132: SWALLOW
+            // 2012.234~236, FLIGHT play 2012.374). Keep the swallow (never let
+            // the native flip "弹过去") but restore the model from the spring's
+            // fromValue so the side card stays perfectly still until the driver
+            // hides it and the mask reveal takes over.
+            BOOL freezeItemModel = NO;
             if (!isDockItem && delegate != nil && axs_dock_dockedState) {
                 CALayer *walk = (CALayer *)self;
                 for (int hop = 0; walk != nil && hop < 6; hop++) {
                     id wd = walk.delegate;
                     if (wd != nil && strstr(object_getClassName(wd), "DockedFloatingItem") != NULL) {
                         isDockItem = YES;
+                        freezeItemModel = YES;
                         break;
                     }
                     walk = walk.superlayer;
@@ -1783,8 +1795,50 @@ static void axs_open_addAnimation(id self, SEL _cmd, CAAnimation *anim, NSString
                         d = nil; a = nil;
                     });
                 }
-                axs_dm_log(@"OPEN native animation replaced anim=%@ key=%@",
-                           NSStringFromClass([anim class]), key ?: @"nil");
+                // .292: THE FIX. UIKit sets the layer MODEL to the animation's
+                // destination BEFORE addAnimation:forKey: is called; the
+                // interpolation lives only in the presentation layer. Swallowing
+                // the animation means interpolation never happens, so the model
+                // (float geometry) shows instantly -- the side card jumps flat
+                // and grows in the ~0.14s before the flight driver hides it.
+                // Restore the model back to the animation's fromValue (the
+                // steady side-window geometry) so the item stays perfectly
+                // still until the driver takes over. Scoped to the pre-flight
+                // docked-item subtree only (freezeItemModel).
+                if (freezeItemModel && [anim isKindOfClass:[CABasicAnimation class]]) {
+                    id fromVal = [(CABasicAnimation *)anim fromValue];
+                    if (fromVal != nil) {
+                        [CATransaction begin];
+                        [CATransaction setDisableActions:YES];
+                        @try {
+                            CALayer *ly = (CALayer *)self;
+                            if ([key isEqualToString:@"position"]
+                                && [fromVal isKindOfClass:[NSValue class]]) {
+                                ly.position = [fromVal CGPointValue];
+                            } else if ([key isEqualToString:@"opacity"]
+                                && [fromVal isKindOfClass:[NSNumber class]]) {
+                                ly.opacity = [fromVal floatValue];
+                            } else if ([key isEqualToString:@"bounds.origin"]
+                                && [fromVal isKindOfClass:[NSValue class]]) {
+                                CGRect b = ly.bounds;
+                                b.origin = [fromVal CGPointValue];
+                                ly.bounds = b;
+                            } else if ([key isEqualToString:@"bounds.size"]
+                                && [fromVal isKindOfClass:[NSValue class]]) {
+                                CGRect b = ly.bounds;
+                                b.size = [fromVal CGSizeValue];
+                                ly.bounds = b;
+                            } else if ([key isEqualToString:@"transform"]
+                                && [fromVal isKindOfClass:[NSValue class]]) {
+                                ly.transform = [fromVal CATransform3DValue];
+                            }
+                        } @catch (NSException *ignored) { }
+                        [CATransaction commit];
+                    }
+                }
+                axs_dm_log(@"OPEN native animation replaced anim=%@ key=%@ freeze=%d",
+                           NSStringFromClass([anim class]), key ?: @"nil",
+                           freezeItemModel ? 1 : 0);
                 return;   // swallowed -- the native animation never executes
                 }   // .250: end of (isDockItem || containerAnimWindow)
             }
