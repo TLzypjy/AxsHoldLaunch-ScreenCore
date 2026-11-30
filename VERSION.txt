@@ -1,3 +1,15 @@
+beautify.227-spring 变更（视频 bf895...：浮窗↔侧窗原生弹簧动画丢失）：
+- 现象：浮窗→侧窗、侧窗→浮窗都是瞬间跳变，没有原生弹簧过渡（原来的插件有）。
+- 根因：axs_open_sendEvent 在任意 touch-up 都无条件 arm 一个 5s 拦截窗口
+  (axs_open_interceptUntil=now+5)，该窗口本为浮窗呼出(OPEN)粒子聚合吞原生动画设计，
+  但 dock/undock 的触摸也落入窗口内，导致 ScreenCore 容器层上的原生 CASpringAnimation
+  被 axs_open_addAnimation hook 吞掉(d delegate=SCFloatingContainerView)，动画零执行。
+  dock/undock 不触发 becameVisible/pollStep，没有清窗口的路径，窗口挂满 5s。
+- 修复：touch-up 时若触摸落在 SCFloatingContainerView/SCDockedFloatingItemView/
+  SCFloatingInteractionOverlayView 子树(即 dock/undock 手势)，不 arm 拦截窗口并主动
+  清零残留窗口，放行原生弹簧；ARC 图标/菜单点击(OPEN)不在浮窗子树，逻辑不变，粒子呼出不受影响。
+- 仅改 sendEvent 的 arm 判断 + 一个祖先链判别函数，粒子/Dismiss shader/quad/tilt/光晕全未动。
+
 beautify.227 变更（亮度上限 200%，面板仍 0–100）：
 - 用户要求：面板显示保持 0–100，但内部亮度上限加到 200。
 - 实现：axs_ring_glowBrightnessFactor 从 brightness/100 改为 brightness/100*2.0。

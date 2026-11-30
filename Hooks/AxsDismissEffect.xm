@@ -1794,6 +1794,30 @@ static void axs_probe_dumpTouchChain(UIView *touchView) {
     }
 }
 
+// .227-spring: a touch that lands on the floating container / docked item
+// subtree is a DOCK (float->side) or UNDOCK (side->float) gesture, NOT an ARC
+// open. ScreenCore drives those two transitions with its native
+// CASpringAnimation on the container layer; arming the OPEN intercept window
+// here would swallow that spring and make the window snap instantly. Return
+// YES only for touches that belong to the floating/side window itself.
+static BOOL axs_open_touchIsOnFloatingWindow(UIView *touchView) {
+    UIView *cur = touchView;
+    int depth = 0;
+    while (cur != nil && depth < 12) {
+        @try {
+            const char *cn = object_getClassName(cur);
+            if (cn != NULL && (strstr(cn, "SCFloatingContainerView") != NULL
+                               || strstr(cn, "SCDockedFloatingItemView") != NULL
+                               || strstr(cn, "SCFloatingInteractionOverlayView") != NULL)) {
+                return YES;
+            }
+        } @catch (NSException *ignored) { }
+        cur = [cur superview];
+        depth++;
+    }
+    return NO;
+}
+
 static IMP axs_open_orig_sendEvent = NULL;
 static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
     if (axs_open_orig_sendEvent != NULL) {
@@ -1815,17 +1839,27 @@ static void axs_open_sendEvent(id self, SEL _cmd, UIEvent *event) {
         } else if ([t phase] == UITouchPhaseEnded) {
             axs_open_lastTouchUp = loc;
             axs_open_lastTouchUpAt = CACurrentMediaTime();
-            // .124: arm the animation-clamp window EARLY. The ARC tap -> menu ->
-            // present sequence adds the native animations BEFORE becameVisible
-            // runs, so arming only there missed them entirely (.123). The
-            // filter inside the hook matches by layer delegate class name, so
-            // no card pointer is needed yet.
-            axs_open_interceptUntil = CACurrentMediaTime() + 5.0;
-            // a long press (>=0.15s hold, matches the ARC trigger duration
-            // setting) on one spot = the finger was held on the ARC icon.
             CGFloat held = CACurrentMediaTime() - axs_open_touchBeganAt;
             CGFloat moved = hypotf((float)(loc.x - axs_open_touchBeganPos.x),
                                    (float)(loc.y - axs_open_touchBeganPos.y));
+            // .227-spring: DOCK (float->side) and UNDOCK (side->float) touches
+            // land on the floating container / docked-item subtree. Leave the
+            // OPEN intercept window DISARMED so ScreenCore's native spring runs
+            // and the window animates instead of snapping. Also cancel any
+            // window left armed by a previous ARC tap so it cannot swallow the
+            // spring added right after this touch-up.
+            if (axs_open_touchIsOnFloatingWindow(touchView)) {
+                axs_open_interceptUntil = 0.0;
+            } else {
+                // .124: arm the animation-clamp window EARLY. The ARC tap ->
+                // menu -> present sequence adds the native animations BEFORE
+                // becameVisible runs, so arming only there missed them (.123).
+                // The hook matches by layer delegate class name, so no card
+                // pointer is needed yet.
+                axs_open_interceptUntil = CACurrentMediaTime() + 5.0;
+            }
+            // a long press (>=0.15s hold, matches the ARC trigger duration
+            // setting) on one spot = the finger was held on the ARC icon.
             if (held >= 0.15 && moved < 30.0) {
                 axs_open_arcIconPos = axs_open_touchBeganPos;
                 axs_open_arcIconPosAt = CACurrentMediaTime();
