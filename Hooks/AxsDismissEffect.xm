@@ -756,6 +756,11 @@ static BOOL axs_open_shockwaveStyle(void) {
 @property (nonatomic, strong) CADisplayLink *link;
 @property (nonatomic, strong) NSMutableData *bits;
 @property (nonatomic, assign) CGContextRef bmp;
+// .perfa: per-cell constants (hash/order/arrival + rounded-corner kill) are
+// invariant for one animation. Precomputed once at start; tick only does the
+// time-dependent smoothstep + byte writes. Visually identical to .196 path.
+@property (nonatomic, strong) NSMutableData *arrivalTable;  // float per cell
+@property (nonatomic, strong) NSMutableData *killTable;     // float per cell
 @property (nonatomic, strong) CALayer *maskLayer;
 @property (nonatomic, assign) CGFloat frameW;      // .198 corner-aware reveal
 @property (nonatomic, assign) CGFloat frameH;
@@ -769,6 +774,7 @@ static BOOL axs_open_shockwaveStyle(void) {
                 radius:(CGFloat)radius
                  dirMode:(uint32_t)dirMode
                   source:(CGPoint)sourcePoint;
+- (void)precomputeCellTables;
 - (void)stop;
 @end
 
@@ -865,6 +871,11 @@ static void axs_open_playShockwave(UIWindow *win, CGPoint point) {
     self.bmp = CGBitmapContextCreate([self.bits mutableBytes], c, r, 8, bpr, cs,
                                     kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(cs);
+    // .perfa: precompute every cell's arrival threshold and corner-kill once.
+    // Both depend only on the start-time geometry + radius, never on t, so
+    // doing them here instead of in paintAtTime removes ~48k hash + sqrtf +
+    // SDF evaluations PER FRAME while producing byte-identical masks.
+    [self precomputeCellTables];
     CALayer *mask = [CALayer layer];
     mask.frame = card.bounds;
     mask.contentsGravity = kCAGravityResize;
@@ -876,26 +887,29 @@ static void axs_open_playShockwave(UIWindow *win, CGPoint point) {
     [self.link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 }
 
-- (void)paintAtTime:(CGFloat)t {
-    CGContextRef ctx = self.bmp;
-    if (ctx == NULL) return;
+// .perfa: split the invariant half of paintAtTime out. arrival is the dock
+// threshold, kill is the rounded-corner alpha multiplier; both are fixed for
+// the whole animation. The old code recomputed them every frame (~48k hash +
+// sqrtf passes at high density) on the main thread -- the open-time stutter.
+- (void)precomputeCellTables {
     NSUInteger cols = self.cols, rows = self.rows;
-    UInt8 *bytes = (UInt8 *)[self.bits mutableBytes];
-    size_t bpr = cols * 4;
-    memset(bytes, 0, bpr * rows);
+    NSUInteger count = cols * rows;
+    NSMutableData *arrivals = [NSMutableData dataWithLength:count * sizeof(float)];
+    NSMutableData *kills = [NSMutableData dataWithLength:count * sizeof(float)];
+    float *arr = (float *)[arrivals mutableBytes];
+    float *kil = (float *)[kills mutableBytes];
+    BOOL cornerOn = (self.cornerRadius > 0.5f && self.frameW > 1.0f && self.frameH > 1.0f);
+    CGFloat md7 = sqrtf(self.frameW * self.frameW + self.frameH * self.frameH) * 0.5f;
     for (NSUInteger cy = 0; cy < rows; cy++) {
         CGFloat uy = (cy + 0.5f) / (CGFloat)rows;
-        // CGImage data row 0 renders at the VISUAL TOP; shader cell y=0 is
-        // also the top (order=0.96*unit.y opens top first). Keep them aligned
-        // so each cell opens exactly where its dust grain lands.
-        UInt8 *row = bytes + cy * bpr;
         for (NSUInteger cx = 0; cx < cols; cx++) {
+            NSUInteger idx = cy * cols + cx;
             uint32_t h = (uint32_t)cx * 73856093u ^ (uint32_t)cy * 19349663u ^ 83492791u;
             h ^= h >> 13u; h *= 1274126177u; h ^= h >> 16u;
             CGFloat hf = (CGFloat)(h & 0xffffu) / 65535.0f;
             CGFloat ux = (cx + 0.5f) / (CGFloat)cols;
-            CGFloat px = ux * self.frameW;          // card-local cell center
-            CGFloat py = uy * self.frameH;          // .206: shared by radial + corner SDF
+            CGFloat px = ux * self.frameW;
+            CGFloat py = uy * self.frameH;
             CGFloat orderBase;
             if (self.dirMode == 0u) orderBase = uy;
             else if (self.dirMode == 1u) orderBase = 1.0f - uy;
@@ -910,29 +924,48 @@ static void axs_open_playShockwave(UIWindow *win, CGPoint point) {
             else if (self.dirMode == 7u) {
                 CGFloat dx7 = px - self.frameW * 0.5f;
                 CGFloat dy7 = py - self.frameH * 0.5f;
-                CGFloat md7 = sqrtf(self.frameW * self.frameW + self.frameH * self.frameH) * 0.5f;
                 orderBase = 1.0f - fminf(sqrtf(dx7 * dx7 + dy7 * dy7) / md7, 1.0f);
             }
             else orderBase = ((1.0f - ux) + (1.0f - uy)) * 0.5f;
             CGFloat order = 0.96f * orderBase + 0.04f * hf;
-            CGFloat arrival = 0.35f + 0.65f * order;
-            CGFloat dock = axs_open_smoothstep196(arrival - 0.03f, arrival - 0.004f, t);
-            // .198: cells outside the card's rounded corner arc NEVER open.
-            // The container's square bounds carry a pale wash beyond the
-            // rounded content; opening those cells flashed a square halo.
-            CGFloat aF = dock;
-            if (self.cornerRadius > 0.5f && self.frameW > 1.0f && self.frameH > 1.0f) {
+            arr[idx] = (float)(0.35f + 0.65f * order);
+            CGFloat k = 1.0f;
+            if (cornerOn) {
                 CGFloat qx = fabs(px - self.frameW * 0.5f) - (self.frameW * 0.5f - self.cornerRadius);
                 CGFloat qy = fabs(py - self.frameH * 0.5f) - (self.frameH * 0.5f - self.cornerRadius);
                 CGFloat dxo = qx > 0 ? qx : 0;
                 CGFloat dyo = qy > 0 ? qy : 0;
-                CGFloat innerMax = qx > qy ? qx : qy;   // MAX(qx,qy)
+                CGFloat innerMax = qx > qy ? qx : qy;
                 CGFloat dOut = sqrtf(dxo * dxo + dyo * dyo)
                              + (innerMax < 0 ? innerMax : 0)
-                             - self.cornerRadius;   // .199: rounded-rect SDF needs -r
-                CGFloat kill = 1.0f - axs_open_smoothstep196(-1.5f, 1.5f, dOut);
-                aF *= kill;
+                             - self.cornerRadius;
+                k = 1.0f - axs_open_smoothstep196(-1.5f, 1.5f, dOut);
             }
+            kil[idx] = (float)k;
+        }
+    }
+    self.arrivalTable = arrivals;
+    self.killTable = kills;
+}
+
+- (void)paintAtTime:(CGFloat)t {
+    CGContextRef ctx = self.bmp;
+    if (ctx == NULL) return;
+    float *arr = (float *)[self.arrivalTable mutableBytes];
+    float *kil = (float *)[self.killTable mutableBytes];
+    if (arr == NULL || kil == NULL) return;
+    NSUInteger cols = self.cols, rows = self.rows;
+    UInt8 *bytes = (UInt8 *)[self.bits mutableBytes];
+    size_t bpr = cols * 4;
+    memset(bytes, 0, bpr * rows);
+    for (NSUInteger cy = 0; cy < rows; cy++) {
+        UInt8 *row = bytes + cy * bpr;
+        NSUInteger base = cy * cols;
+        for (NSUInteger cx = 0; cx < cols; cx++) {
+            NSUInteger idx = base + cx;
+            CGFloat arrival = (CGFloat)arr[idx];
+            CGFloat dock = axs_open_smoothstep196(arrival - 0.03f, arrival - 0.004f, t);
+            CGFloat aF = dock * (CGFloat)kil[idx];
             UInt8 a = (UInt8)(aF * 255.0f);
             UInt8 *p = row + cx * 4;
             p[0] = a; p[1] = a; p[2] = a; p[3] = a;   // premultiplied white
@@ -969,6 +1002,8 @@ static void axs_open_playShockwave(UIWindow *win, CGPoint point) {
         if (card != nil && card.layer.mask == self.maskLayer) card.layer.mask = nil;
         if (_bmp != NULL) { CGContextRelease(_bmp); _bmp = NULL; }
         self.bits = nil;
+        self.arrivalTable = nil;   // .perfa: release the precomputed tables
+        self.killTable = nil;
     } @catch (NSException *ignored) { }
 }
 @end

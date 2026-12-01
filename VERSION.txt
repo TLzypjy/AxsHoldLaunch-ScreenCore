@@ -1,3 +1,15 @@
+beautify.227-spring2-reveal4-reattach2-perfa 变更（呼出卡顿优化，视觉零变化）：
+- 根因：AXSOpenRevealDriver 的 paintAtTime 每个显示帧在主线程对 22000×density（上限 48000）
+  个格子重算 hash + orderBase + 圆角 SDF 的 sqrtf —— 高密度下每帧数万次浮点，是呼出卡顿主因。
+- 修复（仅 AxsDismissEffect.xm 的 AXSOpenRevealDriver）：
+  1) 新增 precomputeCellTables：在 startOnCard 时按当次圆角/几何/方向把每个格子的 arrival
+     阈值和圆角 kill 系数算一次，存进 arrivalTable/killTable 两张 float 表。
+  2) paintAtTime 每帧只做 smoothstep(arrival, t) + 乘 kill + 写 4 字节，不再有 hash/sqrtf/SDF。
+  3) stop 里清空两张表，动画结束后不残留内存。
+- 圆角安全：radius 每次 open 由 axs_dm_cornerRadiusForView 现读，GPU 的 corner kill 与 mask
+  共用同一个 revealRadius；预计算只把单次动画内本就恒定的量提前算好，改圆角后下次呼出即生效。
+- 视觉等价：掩码字节与旧路径逐格一致；粒子/Dismiss/shader/quad/高德接力/spring 一律未动。
+
 beautify.227-spring2-reveal4-reattach2 变更（粒子只播一次 + 修复重挂后自动关）：
 - 证据：日志 sc-dismiss-effect(9).log。reattach1 下高德接力一次会连续 3 次 OPEN accept
   （微信点击→高德自启→我们的 replay），每次都播粒子，出现两次 "metal started open=1" 相隔
