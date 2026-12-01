@@ -510,8 +510,8 @@ jobs:
           echo "=== beautify.227-spring2-reveal4-reattach2-perfa: precomputed mask tables (open stutter) ==="
           grep -Fq "@property (nonatomic, strong) NSMutableData *arrivalTable;" Hooks/AxsDismissEffect.xm || { echo "arrival table property missing"; exit 1; }
           grep -Fq "@property (nonatomic, strong) NSMutableData *killTable;" Hooks/AxsDismissEffect.xm || { echo "kill table property missing"; exit 1; }
-          grep -Fq "- (void)precomputeCellTables;" Hooks/AxsDismissEffect.xm || { echo "precompute declaration missing"; exit 1; }
-          grep -Fq "- (void)precomputeCellTables {" Hooks/AxsDismissEffect.xm || { echo "precompute implementation missing"; exit 1; }
+          grep -Fq -- "- (void)precomputeCellTables;" Hooks/AxsDismissEffect.xm || { echo "precompute declaration missing"; exit 1; }
+          grep -Fq -- "- (void)precomputeCellTables {" Hooks/AxsDismissEffect.xm || { echo "precompute implementation missing"; exit 1; }
           grep -Fq "[self precomputeCellTables];" Hooks/AxsDismissEffect.xm || { echo "precompute call in start missing"; exit 1; }
           grep -Fq "self.arrivalTable = nil;" Hooks/AxsDismissEffect.xm || { echo "arrival table release missing"; exit 1; }
           grep -Fq "self.killTable = nil;" Hooks/AxsDismissEffect.xm || { echo "kill table release missing"; exit 1; }
