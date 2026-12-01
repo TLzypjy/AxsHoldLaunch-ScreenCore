@@ -1107,7 +1107,7 @@ static id axs_open_sharedObjectForClass(Class cls) {
     for (NSString *name in names) {
         SEL s = NSSelectorFromString(name);
         if (![cls respondsToSelector:s]) continue;
-        id obj = [cls performSelector:s];
+        id obj = ((id (*)(id, SEL))objc_msgSend)((id)cls, s);
         if (obj != nil) return obj;
     }
     return nil;
@@ -1131,7 +1131,7 @@ static id axs_open_sharedObjectForSelector(SEL sel) {
         for (NSString *name in names) {
             SEL s = NSSelectorFromString(name);
             if (![cls respondsToSelector:s]) continue;
-            id obj = [cls performSelector:s];
+            id obj = ((id (*)(id, SEL))objc_msgSend)((id)cls, s);
             if (obj != nil && [obj respondsToSelector:sel]) { found = obj; break; }
         }
     }
