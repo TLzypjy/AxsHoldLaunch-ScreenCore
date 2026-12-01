@@ -1,3 +1,17 @@
+beautify.227-spring2-reveal 变更（微信点导航呼出高德/地图浮窗时粒子走完但真窗不显现）：
+- 证据：日志 sc-dismiss-effect(3) 中 snapshot key=com.autonavi.amap / com.apple.Maps 证明浮窗确实创建，
+  不是误触发。时序：1796131133.355 OPEN candidate accepted → 1796131133.469 closeSession →
+  1796131133.723 "card hidden behind dissolve"（dismiss 把同一容器 hidden=YES，触发 markGone 停掉
+  reveal、清 mask、revealLive=NO）→ 1796131133.796 pollStep 重新 arm driver 并把 revealLive 设回 YES。
+- 根因：revealLive 方案假设卡片从 accept 起全程可见；endWipeReveal 见到 revealLive=YES 就"故意不 unhide"。
+  跨 app 切换时 dismiss 把卡片藏了、标志又被重置为 YES，endWipeReveal 不再恢复 → 粒子走完浮窗永远藏着。
+  早期版本（.181 前）粒子画完无条件 card.hidden=NO，故无此回归。
+- 修复（仅动 AxsDismissEffect.xm 的 reveal 收尾，不动粒子/Dismiss/shader/quad/tilt/光晕/spring）：
+  1) pollStep arm driver 前：通过原始 IMP 检查并恢复被 dismiss 隐藏的卡片（日志 "OPEN reveal restore"），
+     从源头保证 live reveal 全程可见。
+  2) endWipeReveal：改为按卡片实际 [card isHidden] 判定恢复，不再信任全局 revealLive 标志（日志
+     "OPEN endWipeReveal restore"），作为兜底。两条恢复都走 orig setHidden IMP，绕过自己的 hook 防被夹回。
+
 beautify.227-spring2 变更（.227-spring 实测仍旧单帧跳变，日志 sc-dismiss-effect(1) 定位时序错位）：
 - 证据：日志 1796060729.431 TOUCH hitView=SCDockedFloatingItemView（手指按在侧窗上），
   仅 64ms 后 1796060729.495 就 CASpringAnimation key=position 被 OPEN hook 吞掉；

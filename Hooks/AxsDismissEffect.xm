@@ -1156,10 +1156,18 @@ static UIImage *axs_open_sandTexture(void) {
 static void axs_open_endWipeReveal(UIView *card) {
     @try {
         card.alpha = 1.0;
-        if (axs_open_revealLive) {
-            // .188: the card has been VISIBLE beneath the cover since accept;
-            // nothing to unhide.
-        } else {
+        // .227-reveal-fix: unhide based on the card's ACTUAL state, not the
+        // global revealLive flag. Cross-app handoff (WeChat -> Amap/Maps) fires
+        // closeSession on the SAME container right after OPEN accept: the
+        // dismiss path does `container.hidden = YES` -> markGone stops the
+        // reveal driver, then pollStep re-arms and sets revealLive = YES again.
+        // endWipeReveal then sees YES, assumes "visible since accept", and skips
+        // the unhide -- leaving the real window permanently hidden. Checking
+        // [card isHidden] here recovers it in exactly that case, and is a no-op
+        // for the normal path (card already visible). The orig IMP bypasses our
+        // own setHidden hook so this restore cannot be clamped back.
+        if ([card isHidden]) {
+            axs_dm_log(@"OPEN endWipeReveal restore: card was hidden by dismiss");
             if (axs_open_orig_setHidden != NULL && axs_open_orig_setHidden != (IMP)1) {
                 ((void (*)(id, SEL, BOOL))axs_open_orig_setHidden)(card, @selector(setHidden:), NO);
             } else {
@@ -1330,8 +1338,20 @@ static void axs_open_pollStep(UIView *card, NSInteger polls, CGFloat duration,
         axs_open_interceptUntil = 0;
         @try {
             card.alpha = 1.0;
-            // .208: only live-reveal styles remain -- the card stays visible
-            // the whole time; the mask hides it until each cell opens.
+            // .227-reveal-fix: a cross-app closeSession firing right after OPEN
+            // accept (WeChat -> Amap/Maps) hides this card through the dismiss
+            // path (markGone). Live reveal REQUIRES the card to stay visible
+            // under the clocked mask, so restore it via the orig IMP before
+            // arming the driver; otherwise the mask opens on a hidden card and
+            // the real window never appears. This is a no-op on the normal path.
+            if ([card isHidden]) {
+                axs_dm_log(@"OPEN reveal restore: card was hidden by dismiss");
+                if (axs_open_orig_setHidden != NULL && axs_open_orig_setHidden != (IMP)1) {
+                    ((void (*)(id, SEL, BOOL))axs_open_orig_setHidden)(card, @selector(setHidden:), NO);
+                } else {
+                    card.hidden = NO;
+                }
+            }
             axs_open_revealLive = YES;
         } @catch (NSException *ignored) { }
         // .196: start the reveal mask on the renderer's EXACT clock so each
