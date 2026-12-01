@@ -1,3 +1,15 @@
+beautify.227-spring2-reveal4-reattach1 变更（高德首次 close 后二次重挂）：
+- 保留 reveal4 的核心结论：微信拉起高德时的 OPEN→约80ms closeSession 是高德/ScreenCore
+  必要状态切换，绝不能吞；三个 closeSession replacement 继续无条件调用 orig。
+- 新增“close 后二次接管”：命中跨 app 接力且本次接受窗口是 com.autonavi.amap 时，
+  只清理我们自己的 reveal 残留，并在原生 close 完成后 0.45s 起用 ScreenCore 自己的
+  sc_openSplitForBundleIdentifier:presentationSourceRect: /
+  sc_openSplitForBundleIdentifier: / sc_openSplitForTargetIdentifier: 逐次重开；
+  每次间隔 0.55s，最多 3 次，发现容器已可见立即停止，失败静默退出。
+- 只对高德生效：苹果地图与其他 app 完全沿用 reveal4 行为；粒子/Dismiss/shader/quad/
+  tilt/光晕/spring 未动；重放期间再次 close 不重复排程，避免 reveal3 式卡死/空白。
+- 版本 2.0.5+beautify.227-spring2-reveal4-reattach1。
+
 beautify.227-spring2-reveal4 变更（撤销 reveal3「跳过原生 close」：它导致高德卡死+空白浮窗）：
 - 证据：日志 sc-dismiss-effect(7).log + 截图。reveal3 守卫确实跳过原生 close（685.232 native close
   suppressed），浮窗出来了但（1）685.285 用的是磁盘旧快照 snapshot loaded from disk、卡片空白；

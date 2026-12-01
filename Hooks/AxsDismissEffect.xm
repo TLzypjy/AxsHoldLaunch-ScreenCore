@@ -1034,6 +1034,18 @@ static BOOL axs_open_assembleInFlight = NO;
 // are skipped. A genuine user close never happens this soon after an open.
 static CFAbsoluteTime axs_open_lastAcceptAt = 0;
 
+// .227-reveal4-reattach1: for Amap only, remember the accepted window identity
+// and frame so the transient cross-app close can be followed by a delayed,
+// IDempotent ScreenCore open/attach replay AFTER the native close completes.
+// We never swallow the native close (that froze Amap in reveal3).
+static NSString *axs_open_handoffBundle = nil;
+static CGRect axs_open_handoffFrame = CGRectZero;
+static BOOL axs_open_reattachInFlight = NO;
+static NSUInteger axs_open_reattachAttempts = 0;
+static NSUInteger axs_open_reattachToken = 0;
+static void axs_open_scheduleAmapReattach(NSString *bundle, CGRect frame);
+static void axs_open_cancelAmapReattach(void);
+
 // .227-reveal4: a cross-app handoff (WeChat -> Amap) fires closeSession ~80ms
 // after our OPEN accept. The NATIVE close must run (skipping it in .reveal3
 // froze Amap's state machine: blank card + stuck). But the OPEN reveal we just
@@ -1062,6 +1074,185 @@ static void axs_open_cancelHandoffReveal(UIView *v) {
             v.hidden = NO;
         }
     } @catch (NSException *ignored) { }
+}
+
+// .227-reveal4-reattach1: Amap-only delayed reopen after the native close.
+// We do NOT hook or replace any reference plugin; these are ScreenCore's own
+// selectors, discovered at runtime and replayed on its own shared object.
+static Class axs_open_findClassDeclaringSelector(SEL sel) {
+    if (sel == NULL) return Nil;
+    Class found = Nil;
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    if (classes == NULL) return Nil;
+    for (unsigned int i = 0; i < count; i++) {
+        Class cls = classes[i];
+        unsigned int mc = 0;
+        Method *ms = class_copyMethodList(cls, &mc);
+        for (unsigned int j = 0; j < mc; j++) {
+            if (method_getName(ms[j]) == sel) { found = cls; break; }
+        }
+        free(ms);
+        if (found != Nil) break;
+    }
+    free(classes);
+    return found;
+}
+
+static id axs_open_sharedObjectForClass(Class cls) {
+    if (cls == Nil) return nil;
+    NSArray *names = @[@"sc_sharedManager", @"sc_sharedController",
+                       @"sc_sharedCoordinator", @"sc_sharedDriver",
+                       @"sharedManager", @"sharedInstance"];
+    for (NSString *name in names) {
+        SEL s = NSSelectorFromString(name);
+        if (![cls respondsToSelector:s]) continue;
+        id obj = [cls performSelector:s];
+        if (obj != nil) return obj;
+    }
+    return nil;
+}
+
+// Some ScreenCore open selectors live on one class while the singleton lives
+// on another. Find any shared object that actually responds to the selector.
+static id axs_open_sharedObjectForSelector(SEL sel) {
+    if (sel == NULL) return nil;
+    id local = axs_open_sharedObjectForClass(axs_open_findClassDeclaringSelector(sel));
+    if (local != nil && [local respondsToSelector:sel]) return local;
+    NSArray *names = @[@"sc_sharedManager", @"sc_sharedController",
+                       @"sc_sharedCoordinator", @"sc_sharedDriver",
+                       @"sharedManager", @"sharedInstance"];
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    if (classes == NULL) return nil;
+    id found = nil;
+    for (unsigned int i = 0; i < count && found == nil; i++) {
+        Class cls = classes[i];
+        for (NSString *name in names) {
+            SEL s = NSSelectorFromString(name);
+            if (![cls respondsToSelector:s]) continue;
+            id obj = [cls performSelector:s];
+            if (obj != nil && [obj respondsToSelector:sel]) { found = obj; break; }
+        }
+    }
+    free(classes);
+    return found;
+}
+
+static BOOL axs_open_callOpenOneArg(SEL sel, NSString *bid) {
+    if (sel == NULL || bid.length == 0) return NO;
+    Class cls = axs_open_findClassDeclaringSelector(sel);
+    if (cls == Nil) {
+        axs_dm_log(@"AMAP reattach selector absent %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    Method m = class_getInstanceMethod(cls, sel);
+    if (m == NULL || method_getNumberOfArguments(m) != 3) {
+        axs_dm_log(@"AMAP reattach signature mismatch %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    char *arg = method_copyArgumentType(m, 2);
+    BOOL objectArg = (arg != NULL && (arg[0] == '@' || arg[0] == '#'));
+    free(arg);
+    if (!objectArg) {
+        axs_dm_log(@"AMAP reattach arg not object %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    id recv = axs_open_sharedObjectForSelector(sel);
+    if (recv == nil || ![recv respondsToSelector:sel]) {
+        axs_dm_log(@"AMAP reattach no shared receiver %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    ((void (*)(id, SEL, id))objc_msgSend)(recv, sel, bid);
+    axs_dm_log(@"AMAP reattach called %@", NSStringFromSelector(sel));
+    return YES;
+}
+
+static BOOL axs_open_callOpenRectArg(SEL sel, NSString *bid, CGRect rect) {
+    if (sel == NULL || bid.length == 0) return NO;
+    Class cls = axs_open_findClassDeclaringSelector(sel);
+    if (cls == Nil) {
+        axs_dm_log(@"AMAP reattach rect selector absent %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    Method m = class_getInstanceMethod(cls, sel);
+    if (m == NULL || method_getNumberOfArguments(m) != 4) {
+        axs_dm_log(@"AMAP reattach rect signature mismatch %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    char *arg = method_copyArgumentType(m, 3);
+    BOOL rectArg = (arg != NULL && arg[0] == '{');
+    free(arg);
+    if (!rectArg) {
+        axs_dm_log(@"AMAP reattach arg not rect %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    id recv = axs_open_sharedObjectForSelector(sel);
+    if (recv == nil || ![recv respondsToSelector:sel]) {
+        axs_dm_log(@"AMAP reattach no rect receiver %@", NSStringFromSelector(sel));
+        return NO;
+    }
+    ((void (*)(id, SEL, id, CGRect))objc_msgSend)(recv, sel, bid, rect);
+    axs_dm_log(@"AMAP reattach called %@ rect=%@", NSStringFromSelector(sel),
+               NSStringFromCGRect(rect));
+    return YES;
+}
+
+static void axs_open_cancelAmapReattach(void) {
+    axs_open_reattachToken++;
+    axs_open_reattachInFlight = NO;
+    axs_open_reattachAttempts = 0;
+}
+
+static void axs_open_performAmapReattach(NSUInteger token, NSString *bid, CGRect rect) {
+    if (token != axs_open_reattachToken) return;
+    if (axs_dm_findContainerView() != nil) {
+        axs_dm_log(@"AMAP reattach visible, done");
+        axs_open_cancelAmapReattach();
+        return;
+    }
+    if (axs_open_reattachAttempts >= 3) {
+        axs_dm_log(@"AMAP reattach exhausted, leaving native state alone");
+        axs_open_cancelAmapReattach();
+        return;
+    }
+    axs_open_reattachAttempts++;
+    // Replay is not a handoff: if ScreenCore closes this replayed session
+    // immediately we still let the native close run, but never re-schedule.
+    axs_open_lastAcceptAt = 0;
+    BOOL called = NO;
+    if (axs_open_reattachAttempts == 1) {
+        called = axs_open_callOpenRectArg(
+            @selector(sc_openSplitForBundleIdentifier:presentationSourceRect:), bid, rect);
+    } else if (axs_open_reattachAttempts == 2) {
+        called = axs_open_callOpenOneArg(
+            @selector(sc_openSplitForBundleIdentifier:), bid);
+    } else {
+        called = axs_open_callOpenOneArg(
+            @selector(sc_openSplitForTargetIdentifier:), bid);
+    }
+    axs_dm_log(@"AMAP reattach attempt %lu called=%d",
+               (unsigned long)axs_open_reattachAttempts, called ? 1 : 0);
+    NSString *bidCopy = [bid copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        axs_open_performAmapReattach(token, bidCopy, rect);
+    });
+}
+
+static void axs_open_scheduleAmapReattach(NSString *bundle, CGRect frame) {
+    if (![bundle isEqualToString:@"com.autonavi.amap"]) return;
+    if (axs_open_reattachInFlight) return;
+    axs_open_cancelAmapReattach();     // invalidate any stale token
+    axs_open_reattachInFlight = YES;
+    NSString *bidCopy = [bundle copy];
+    NSUInteger token = axs_open_reattachToken;
+    axs_dm_log(@"amap reattach scheduled after native close frame=%@",
+               NSStringFromCGRect(frame));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        axs_open_performAmapReattach(token, bidCopy, frame);
+    });
 }
 
 // .125: independent open-effect controls (like the dismiss has)
@@ -1520,6 +1711,16 @@ static void axs_open_becameVisible(UIView *v) {
         // .227-reveal2: record accept time so a same-container closeSession
         // fired immediately after (cross-app handoff) can be recognised.
         axs_open_lastAcceptAt = CACurrentMediaTime();
+        // .227-reveal4-reattach1: remember whether THIS accepted window is
+        // Amap. Only Amap gets the close-then-reopen retry; Apple Maps and
+        // every other app keep the existing reveal4 behaviour byte-for-byte.
+        NSString *acceptKey = axs_open_windowKeyForView(v);
+        if ([acceptKey isEqualToString:@"com.autonavi.amap"]) {
+            axs_open_handoffBundle = [acceptKey copy];
+        } else {
+            axs_open_handoffBundle = nil;
+        }
+        axs_open_handoffFrame = CGRectZero;
         axs_open_interceptUntil = CACurrentMediaTime() + 3.0;
         CGFloat density = axs_open_density();
         // .165: the flight + reveal read too fast at the default speed;
@@ -1532,6 +1733,7 @@ static void axs_open_becameVisible(UIView *v) {
         // (duration+0.35) with margin.
         axs_open_openActiveUntil = CACurrentMediaTime() + duration + 1.5;
         CGRect cardFrame = [card convertRect:card.bounds toView:nil];
+        if (axs_open_handoffBundle != nil) axs_open_handoffFrame = cardFrame;
         CGFloat screenH = [UIScreen mainScreen].bounds.size.height;
         // .147: fallback must NEVER be the card center (that made grains
         // appear to sprout from the middle of the screen). Use the bottom
@@ -2023,9 +2225,18 @@ static void axs_dm_trigger(NSString *tag) {
         axs_dm_log(@"#%llu %@ skipped (cross-app handoff, OPEN accepted %.2fs ago, reveal cancelled, native close runs)",
                    seq, tag, CACurrentMediaTime() - axs_open_lastAcceptAt);
         axs_open_cancelHandoffReveal(container);
+        // .227-reveal4-reattach1: only Amap gets the delayed replay. The native
+        // close is still executed by the replacement below; this just schedules
+        // a stable-second open AFTER that close has finished.
+        if (!axs_open_reattachInFlight
+            && [axs_open_handoffBundle isEqualToString:@"com.autonavi.amap"]) {
+            axs_open_scheduleAmapReattach(axs_open_handoffBundle, axs_open_handoffFrame);
+        }
         axs_open_lastAcceptAt = 0;   // consume: only the first close is the handoff
         return;
     }
+    // Any genuine (non-handoff) dismiss invalidates a pending Amap replay.
+    axs_open_cancelAmapReattach();
     BOOL played = axs_dm_emitParticlesFromView(container, frame);
     if (played) {
         // .111: hide the real card so ScreenCore's own close animation (card
