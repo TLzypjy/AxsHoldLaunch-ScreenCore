@@ -1,14 +1,26 @@
+beautify.227-spring2-reveal4 变更（撤销 reveal3「跳过原生 close」：它导致高德卡死+空白浮窗）：
+- 证据：日志 sc-dismiss-effect(7).log + 截图。reveal3 守卫确实跳过原生 close（685.232 native close
+  suppressed），浮窗出来了但（1）685.285 用的是磁盘旧快照 snapshot loaded from disk、卡片空白；
+  （2）高德状态机卡住，11 秒后才有下一次 close（696.928），用户要点第二次才进高德主界面。
+  结论：ScreenCore 在微信拉起高德时的 open→紧接着 close 是必要的 app 状态切换，不能吞。
+- 修复方向（用户选定「换根本思路」，仅 AxsDismissEffect.xm，粒子/Dismiss/shader/quad/tilt/光晕/
+  spring 未动）：
+  1) 撤销 reveal3 的 axs_dm_trigger BOOL 返回与三个 replacement 的 if(handoff) return——原生 close
+     无条件执行，高德状态机正常（不再卡死）。
+  2) 接力 close 命中时调用 axs_open_cancelHandoffReveal：停 driver、清 mask、清 assembleInFlight/
+     revealLive/interceptUntil/openActiveUntil/selfRestore/assembled 标志、用 orig IMP 恢复卡片可见，
+     避免留下空白/半揭 mask 污染下一次真正的浮窗。仍跳过这次瞬态 close 的我们自己的 dismiss 粒子。
+  3) 真正的浮窗由用户后续点击/灵动岛正常呼出（本方向代价：第一次点击不会立刻出浮窗）。
+  上一版 reveal 的 pollStep/endWipeReveal 两处按实际 isHidden 恢复保留作双保险。
+- 版本 2.0.5+beautify.227-spring2-reveal4。
+
 beautify.227-spring2-reveal3 变更（首次点击高德仍不出、第二次才出：接力守卫只跳过了自己的副作用，原生 close 仍执行）：
 - 证据：日志 sc-dismiss-effect(5).log。守卫 4 次 skipped 全部生效，但跳过后 40ms 即出现
   "OPEN poll aborted, card left window"（#6/#8/#10）—— .reveal2 只跳过我们自己的 dismiss 粒子/
   隐藏，原生 closeSession 照常调用，把刚 open 的容器移出 window；且日志证明第一次 close 后并无
   自动 rebuild（下一次 accept 是 4 秒后用户手动再点），故首次点击浮窗不显示、须点第二次。
   成功的几次均无紧跟 closeSession（有 cached card snapshot refreshed）。
-- 修复（仅 AxsDismissEffect.xm，粒子/Dismiss/shader/quad/tilt/光晕/spring 未动）：
-  axs_dm_trigger 改为返回 BOOL，接力命中时返回 YES；closeSession / closeSession:animated: /
-  closeAllSessions 三个 replacement 收到 YES 即跳过 orig 调用，保住刚 open 的容器让 reveal 完整
-  跑完——首次点击即可出浮窗。真实用户关闭不会发生在 open 后 0.6s 内，不受影响。
-  上一版 reveal 的 pollStep/endWipeReveal 两处按实际 isHidden 恢复保留作双保险。
+- 修复：axs_dm_trigger 改为返回 BOOL，接力命中返回 YES，三个 replacement 跳过 orig —— 已撤销（见上）。
 - 版本 2.0.5+beautify.227-spring2-reveal3。
 
 beautify.227-spring2-reveal2 变更（reveal 后高德仍不出：跨 app 接力 closeSession 守卫）：
@@ -22,7 +34,7 @@ beautify.227-spring2-reveal2 变更（reveal 后高德仍不出：跨 app 接力
   判定为跨 app 接力，跳过我们自己的 dismiss 副作用（粒子+hidden=YES+安全网），原生 closeSession
   仍照常调用、ScreenCore 状态不变。真实用户关闭不可能发生在 open 后 0.6s 内，不受影响。
   上一版 reveal 的 pollStep/endWipeReveal 两处按实际 isHidden 恢复保留作双保险。
-- 版本 2.0.5+beautify.227-spring2-reveal3。
+- 版本 2.0.5+beautify.227-spring2-reveal4。
 
 beautify.227-spring2-reveal 变更（微信点导航呼出高德/地图浮窗时粒子走完但真窗不显现）：
 - 证据：日志 sc-dismiss-effect(3) 中 snapshot key=com.autonavi.amap / com.apple.Maps 证明浮窗确实创建，

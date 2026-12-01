@@ -1034,6 +1034,36 @@ static BOOL axs_open_assembleInFlight = NO;
 // are skipped. A genuine user close never happens this soon after an open.
 static CFAbsoluteTime axs_open_lastAcceptAt = 0;
 
+// .227-reveal4: a cross-app handoff (WeChat -> Amap) fires closeSession ~80ms
+// after our OPEN accept. The NATIVE close must run (skipping it in .reveal3
+// froze Amap's state machine: blank card + stuck). But the OPEN reveal we just
+// armed (mask + driver + ownership flags) must be torn down cleanly so the card
+// is left visible/clean for the native close and the NEXT genuine open.
+static void axs_open_cancelHandoffReveal(UIView *v) {
+    if (v == nil) return;
+    axs_open_assembleInFlight = NO;
+    axs_open_revealLive = NO;
+    axs_open_interceptUntil = 0;
+    axs_open_openActiveUntil = 0;
+    axs_open_selfRestore = NO;
+    axs_open_setAssembled(v, NO);
+    @try {
+        id drv = objc_getAssociatedObject(v, &axs_open_wipeDriverKey);
+        if (drv != nil) {
+            [drv performSelector:@selector(stop)];
+            objc_setAssociatedObject(v, &axs_open_wipeDriverKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (v.layer.mask != nil) v.layer.mask = nil;
+        // leave the card visible; use orig IMP to avoid re-entering our own hook
+        if (axs_open_orig_setHidden != NULL && axs_open_orig_setHidden != (IMP)1) {
+            ((void (*)(id, SEL, BOOL))axs_open_orig_setHidden)(v, @selector(setHidden:), NO);
+        } else {
+            v.hidden = NO;
+        }
+    } @catch (NSException *ignored) { }
+}
+
 // .125: independent open-effect controls (like the dismiss has)
 static CGFloat axs_open_speedScale(void) {
     CGFloat speed = 1.0;
@@ -1964,39 +1994,37 @@ static void axs_open_installAll(void) {
 }
 
 
-// .227-reveal3: returns YES when a cross-app handoff close was swallowed.
-// Callers MUST then skip the native close so the just-opened container survives.
-static BOOL axs_dm_trigger(NSString *tag) {
+static void axs_dm_trigger(NSString *tag) {
     unsigned long long seq = ++axs_dm_seq;
     if (!axs_dm_enabled()) {
         axs_dm_log(@"#%llu %@ disabled by switch", seq, tag);
-        return NO;
+        return;
     }
     axs_dm_log(@"#%llu %@ enabled, looking for container", seq, tag);
     UIView *container = axs_dm_findContainerView();
     if (container == nil) {
         axs_dm_log(@"#%llu %@ no container view, skip", seq, tag);
-        return NO;
+        return;
     }
     CGRect frame = [container convertRect:container.bounds toView:nil];
     axs_dm_log(@"#%llu %@ container=%@ frameInWindow=%@",
                seq, tag, NSStringFromClass(container.class), NSStringFromCGRect(frame));
-    // .227-reveal3: CROSS-APP HANDOFF GUARD. When a third-party app (Amap) is
+    // .227-reveal4: CROSS-APP HANDOFF GUARD. When a third-party app (Amap) is
     // pulled from another app, ScreenCore closes the SAME floating container
-    // ~80ms after our OPEN accept (Apple Maps does NOT do this). .reveal2 only
-    // skipped OUR dismiss side effects, but the NATIVE closeSession still ran
-    // and removed the card from its window ("OPEN poll aborted, card left
-    // window"); there is NO automatic rebuild, so the first tap never shows a
-    // window and the user has to tap a second time. Now swallow the native
-    // close too: return YES so closeSession/closeAnimated skip orig and keep
-    // the just-opened container alive for a clean reveal. A real user close is
-    // never this close to an open (>0.6s), so it is unaffected.
+    // ~80ms after our OPEN accept (Apple Maps does NOT do this). .reveal3 tried
+    // swallowing the native close -- that froze Amap's own state machine (blank
+    // card, stuck until a second tap). So the native close MUST run. We only:
+    //  (a) tear down the reveal we just armed, so no blank/ragged mask survives;
+    //  (b) skip OUR dismiss particles on this transient close (they would fight
+    //      the just-started open). A real user close never happens within 0.6s
+    //      of an open, so it is unaffected.
     if (axs_open_lastAcceptAt > 0
         && CACurrentMediaTime() - axs_open_lastAcceptAt < 0.6) {
-        axs_dm_log(@"#%llu %@ skipped (cross-app handoff, OPEN accepted %.2fs ago, native close suppressed)",
+        axs_dm_log(@"#%llu %@ skipped (cross-app handoff, OPEN accepted %.2fs ago, reveal cancelled, native close runs)",
                    seq, tag, CACurrentMediaTime() - axs_open_lastAcceptAt);
+        axs_open_cancelHandoffReveal(container);
         axs_open_lastAcceptAt = 0;   // consume: only the first close is the handoff
-        return YES;
+        return;
     }
     BOOL played = axs_dm_emitParticlesFromView(container, frame);
     if (played) {
@@ -2026,17 +2054,13 @@ static BOOL axs_dm_trigger(NSString *tag) {
             } @catch (NSException *ignored) { }
         });
     }
-    return NO;
 }
 
 // --- replacements: original ALWAYS invoked, behaviour unchanged ------------
-// (.227-reveal3: EXCEPT cross-app handoff, where suppressing the native close
-// is the whole point -- the just-opened container must survive.)
 
 static IMP axs_orig_closeSession = NULL;
 static void axs_dm_closeSession(id self, SEL _cmd, id session) {
-    BOOL handoff = axs_dm_trigger(@"closeSession");
-    if (handoff) return;   // keep the just-opened card; do NOT call orig
+    axs_dm_trigger(@"closeSession");
     if (axs_orig_closeSession != NULL) {
         ((void (*)(id, SEL, id))axs_orig_closeSession)(self, _cmd, session);
     }
@@ -2044,8 +2068,7 @@ static void axs_dm_closeSession(id self, SEL _cmd, id session) {
 
 static IMP axs_orig_closeAnimated = NULL;
 static void axs_dm_closeAnimated(id self, SEL _cmd, id session, BOOL animated) {
-    BOOL handoff = axs_dm_trigger(@"closeSession:animated:");
-    if (handoff) return;   // keep the just-opened card; do NOT call orig
+    axs_dm_trigger(@"closeSession:animated:");
     if (axs_orig_closeAnimated != NULL) {
         ((void (*)(id, SEL, id, BOOL))axs_orig_closeAnimated)(self, _cmd, session, animated);
     }
@@ -2053,8 +2076,7 @@ static void axs_dm_closeAnimated(id self, SEL _cmd, id session, BOOL animated) {
 
 static IMP axs_orig_closeAll = NULL;
 static void axs_dm_closeAll(id self, SEL _cmd) {
-    BOOL handoff = axs_dm_trigger(@"closeAllSessions");
-    if (handoff) return;   // keep the just-opened card; do NOT call orig
+    axs_dm_trigger(@"closeAllSessions");
     if (axs_orig_closeAll != NULL) {
         ((void (*)(id, SEL))axs_orig_closeAll)(self, _cmd);
     }
