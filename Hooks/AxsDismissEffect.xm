@@ -1026,6 +1026,13 @@ static BOOL axs_open_isAssembled(UIView *v) {
 static CFAbsoluteTime axs_open_interceptUntil = 0;
 // .125: true while the particle assemble owns the card (hidden from frame 0)
 static BOOL axs_open_assembleInFlight = NO;
+// .227-reveal2: timestamp of the most recent OPEN accept on the floating
+// container. Cross-app handoff (WeChat -> Amap) makes ScreenCore close+rebuild
+// the SAME container ~80ms after we accept its open; that closeSession must not
+// run our dismiss effect (particles + hidden=YES) or it destroys the reveal
+// that just started. Native closeSession still runs -- only OUR side effects
+// are skipped. A genuine user close never happens this soon after an open.
+static CFAbsoluteTime axs_open_lastAcceptAt = 0;
 
 // .125: independent open-effect controls (like the dismiss has)
 static CGFloat axs_open_speedScale(void) {
@@ -1480,6 +1487,9 @@ static void axs_open_becameVisible(UIView *v) {
         axs_dm_log(@"OPEN candidate accepted frame=%@",
                    NSStringFromCGRect([v convertRect:v.bounds toView:nil]));
         UIView *card = v;
+        // .227-reveal2: record accept time so a same-container closeSession
+        // fired immediately after (cross-app handoff) can be recognised.
+        axs_open_lastAcceptAt = CACurrentMediaTime();
         axs_open_interceptUntil = CACurrentMediaTime() + 3.0;
         CGFloat density = axs_open_density();
         // .165: the flight + reveal read too fast at the default speed;
@@ -1969,6 +1979,23 @@ static void axs_dm_trigger(NSString *tag) {
     CGRect frame = [container convertRect:container.bounds toView:nil];
     axs_dm_log(@"#%llu %@ container=%@ frameInWindow=%@",
                seq, tag, NSStringFromClass(container.class), NSStringFromCGRect(frame));
+    // .227-reveal2: CROSS-APP HANDOFF GUARD. When a third-party app (Amap) is
+    // pulled from another app, ScreenCore closes+rebuilds the SAME floating
+    // container ~80ms after our OPEN accept (Apple Maps does NOT do this).
+    // Running our dismiss here hides the card the open just revealed, spawns a
+    // second particle set that fights the reveal, and its safety net races the
+    // reveal restore -- the window ends up permanently hidden. Skip ALL our
+    // dismiss side effects for this close. The native closeSession still runs
+    // (axs_dm_closeAnimated always calls orig), so ScreenCore state is intact;
+    // the following open rebuild drives a clean reveal. A real user close is
+    // never this close to an open (>0.6s), so it is unaffected.
+    if (axs_open_lastAcceptAt > 0
+        && CACurrentMediaTime() - axs_open_lastAcceptAt < 0.6) {
+        axs_dm_log(@"#%llu %@ skipped (cross-app handoff, OPEN accepted %.2fs ago)",
+                   seq, tag, CACurrentMediaTime() - axs_open_lastAcceptAt);
+        axs_open_lastAcceptAt = 0;   // consume: only the first close is the handoff
+        return;
+    }
     BOOL played = axs_dm_emitParticlesFromView(container, frame);
     if (played) {
         // .111: hide the real card so ScreenCore's own close animation (card

@@ -1,3 +1,16 @@
+beautify.227-spring2-reveal2 变更（reveal 后高德仍不出：跨 app 接力 closeSession 守卫）：
+- 证据：日志 sc-dismiss-effect(4).log + 视频 d414...。上一版两条 restore 日志都触发了仍不出浮窗。
+  决定性对比：高德 1796131852.288 OPEN accept → 仅 80ms 后 1852.368 closeSession（+ 卡片被藏、
+  snapshot opaque=0），而苹果地图 1857.859 OPEN accept 后无任何 closeSession、正常出浮窗。
+  即 ScreenCore 对高德（第三方 app）把同一容器"先 open 又立刻 close"接力重建，我们当成两次独立
+  动画，dismiss 粒子与 open reveal 打架、隐藏把刚揭开的卡片又盖回去。
+- 修复（仅 AxsDismissEffect.xm，粒子/Dismiss/shader/quad/tilt/光晕/spring 未动）：
+  新增 axs_open_lastAcceptAt，OPEN accept 时记录；closeSession trigger 若发现距最近 accept < 0.6s，
+  判定为跨 app 接力，跳过我们自己的 dismiss 副作用（粒子+hidden=YES+安全网），原生 closeSession
+  仍照常调用、ScreenCore 状态不变。真实用户关闭不可能发生在 open 后 0.6s 内，不受影响。
+  上一版 reveal 的 pollStep/endWipeReveal 两处按实际 isHidden 恢复保留作双保险。
+- 版本 2.0.5+beautify.227-spring2-reveal2。
+
 beautify.227-spring2-reveal 变更（微信点导航呼出高德/地图浮窗时粒子走完但真窗不显现）：
 - 证据：日志 sc-dismiss-effect(3) 中 snapshot key=com.autonavi.amap / com.apple.Maps 证明浮窗确实创建，
   不是误触发。时序：1796131133.355 OPEN candidate accepted → 1796131133.469 closeSession →
