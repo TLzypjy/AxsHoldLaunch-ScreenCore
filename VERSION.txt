@@ -1,3 +1,21 @@
+beautify.227-spring2-reveal4-reattach2 变更（粒子只播一次 + 修复重挂后自动关）：
+- 证据：日志 sc-dismiss-effect(9).log。reattach1 下高德接力一次会连续 3 次 OPEN accept
+  （微信点击→高德自启→我们的 replay），每次都播粒子，出现两次 "metal started open=1" 相隔
+  仅 ~0.55s（粒子连续显现两次）；replay 成功后 ~5-6s 又有一次无触摸的 closeSession（#7），
+  走正常 dismiss 播粒子+隐藏卡片，浮窗再次弹出，表现为"显示了浮窗然后又自动关"。
+- 修复（仅 AxsDismissEffect.xm，原生 close 仍无条件调用，绝不吞——reveal3 卡死教训）：
+  1) 接力窗口内粒子去重：axs_open_lastEffectAt 记录第一次粒子真正开始时刻；高德接力中
+     1.2s 内的后续 OPEN（高德自启/我们的 replay）走 axs_open_shouldSilentAmap 静默分支——
+     清掉静态 hide-mask、显示原生卡片、不播粒子不做 reveal，避免双重粒子与 mask/close 打架。
+  2) replay 的 openSplit 调用前后显式 axs_open_reattachSilent 静默，0.9s 后兜底清除。
+  3) reattach visible 后进入 8s 保护期：这期间高德导航态切换触发的原生 closeSession 照常
+     执行（不吞），但跳过我们自己的 dismiss 粒子与隐藏卡片，消除"浮窗显示又自动关"的闪烁。
+  4) guard 状态各有独立时间窗（8s/1.2s）就地消费或过期，不在 cancel 里清除，避免把
+     "reattach visible, done" 刚设的保护期误清掉。
+- 只对高德生效：苹果地图与其他 app 完全沿用 reveal4 行为；粒子/Dismiss/shader/quad/tilt/
+  光晕/spring 逻辑本身未改；三个 closeSession replacement 继续无条件调用 orig。
+- 版本 2.0.5+beautify.227-spring2-reveal4-reattach2。
+
 beautify.227-spring2-reveal4-reattach1 变更（高德首次 close 后二次重挂）：
 - 保留 reveal4 的核心结论：微信拉起高德时的 OPEN→约80ms closeSession 是高德/ScreenCore
   必要状态切换，绝不能吞；三个 closeSession replacement 继续无条件调用 orig。

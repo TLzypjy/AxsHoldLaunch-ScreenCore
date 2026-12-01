@@ -1043,8 +1043,32 @@ static CGRect axs_open_handoffFrame = CGRectZero;
 static BOOL axs_open_reattachInFlight = NO;
 static NSUInteger axs_open_reattachAttempts = 0;
 static NSUInteger axs_open_reattachToken = 0;
+// .227-reveal4-reattach2: a replayed Amap open must not fire a SECOND particle
+// burst (log9 showed two "metal started open=1" ~0.5s apart). While this is
+// set, becameVisible shows the real card natively: no dust, no reveal mask.
+static BOOL axs_open_reattachSilent = NO;
+// Time at which the replayed Amap card was confirmed visible. For the next
+// few seconds Amap switches to navigation state and closes the session; that
+// native close must run (.reveal3 froze Amap) but our dismiss effects are
+// skipped so the card does not visibly vanish behind a second dust burst.
+static CFAbsoluteTime axs_open_reattachDoneAt = 0;
+// Last time an OPEN particle assemble actually started. Inside an Amap
+// cross-app handoff, a second open accepted within ~1.2s (Amap's own restart
+// or our replay) must reuse the already-playing dust instead of launching a
+// second burst.
+static CFAbsoluteTime axs_open_lastEffectAt = 0;
 static void axs_open_scheduleAmapReattach(NSString *bundle, CGRect frame);
 static void axs_open_cancelAmapReattach(void);
+
+// .reattach2: one place that decides whether the current Amap open should be
+// silent. Explicit replay, or a second open arriving shortly after the first
+// effect already started, both mean: show the real card natively, no dust.
+static BOOL axs_open_shouldSilentAmap(void) {
+    if (axs_open_reattachSilent) return YES;
+    if (![axs_open_handoffBundle isEqualToString:@"com.autonavi.amap"]) return NO;
+    if (axs_open_lastEffectAt <= 0) return NO;
+    return (CACurrentMediaTime() - axs_open_lastEffectAt) < 1.2;
+}
 
 // .227-reveal4: a cross-app handoff (WeChat -> Amap) fires closeSession ~80ms
 // after our OPEN accept. The NATIVE close must run (skipping it in .reveal3
@@ -1202,17 +1226,25 @@ static void axs_open_cancelAmapReattach(void) {
     axs_open_reattachToken++;
     axs_open_reattachInFlight = NO;
     axs_open_reattachAttempts = 0;
+    axs_open_reattachSilent = NO;
+    // NOTE: reattachDoneAt / lastEffectAt are intentionally NOT cleared here.
+    // cancel is called at "reattach visible, done" right AFTER arming the
+    // guard; clearing them there would kill the post-replay protection. They
+    // expire on their own time windows (8s / 1.2s) or are consumed in place.
 }
 
 static void axs_open_performAmapReattach(NSUInteger token, NSString *bid, CGRect rect) {
     if (token != axs_open_reattachToken) return;
     if (axs_dm_findContainerView() != nil) {
         axs_dm_log(@"AMAP reattach visible, done");
+        axs_open_reattachDoneAt = CACurrentMediaTime();
+        axs_open_reattachSilent = NO;
         axs_open_cancelAmapReattach();
         return;
     }
     if (axs_open_reattachAttempts >= 3) {
         axs_dm_log(@"AMAP reattach exhausted, leaving native state alone");
+        axs_open_reattachSilent = NO;
         axs_open_cancelAmapReattach();
         return;
     }
@@ -1220,6 +1252,14 @@ static void axs_open_performAmapReattach(NSUInteger token, NSString *bid, CGRect
     // Replay is not a handoff: if ScreenCore closes this replayed session
     // immediately we still let the native close run, but never re-schedule.
     axs_open_lastAcceptAt = 0;
+    // .reattach2: this replay open is SILENT -- no dust / no reveal. The first
+    // (user tap) open already played the effect. Arm just around the call; the
+    // open accepts synchronously off this call.
+    axs_open_reattachSilent = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        axs_open_reattachSilent = NO;   // safety clear in case no accept arrives
+    });
     BOOL called = NO;
     if (axs_open_reattachAttempts == 1) {
         called = axs_open_callOpenRectArg(
@@ -1554,6 +1594,9 @@ static void axs_open_pollStep(UIView *card, NSInteger polls, CGFloat duration,
             if (!realReveal && card.layer.mask != nil) card.layer.mask = nil;
             card.alpha = 1.0;
         } @catch (NSException *ignored) { }
+        // .reattach2: mark when the dust actually begins, so a rapid second
+        // Amap open in the same handoff window is suppressed (no double burst).
+        axs_open_lastEffectAt = CACurrentMediaTime();
         axs_dm_log(@"OPEN assemble started duration=%.2f density=%.2f polls=%ld texture=%@ source=%@ (%@)",
                    duration, density, (long)polls, texKind,
                    NSStringFromCGPoint(sourcePoint), sourceKind);
@@ -1703,6 +1746,25 @@ static void axs_open_becameVisible(UIView *v) {
         }
         if (!axs_open_enabled()) {
             axs_dm_log(@"OPEN candidate ignored (switch off)");
+            return;
+        }
+        // .227-reveal4-reattach2: an Amap cross-app handoff fires 2~3 OPEN
+        // accepts in quick succession (tap, Amap restart, our replay). Only the
+        // FIRST should play dust/reveal. Later ones show the real card natively
+        // so we never get two consecutive particle bursts or a mask fighting a
+        // native close. We do NOT touch any non-Amap open or the close path.
+        if (axs_open_shouldSilentAmap()) {
+            axs_dm_log(@"OPEN candidate silent (amap handoff, native card shown, no particles)");
+            // Clear any static hide-mask a prior accept armed on this card;
+            // the native card is already visible, we must not leave it masked.
+            @try { if (v.layer.mask != nil) v.layer.mask = nil; } @catch (NSException *ignored) { }
+            axs_open_assembleInFlight = NO;
+            axs_open_revealLive = NO;
+            axs_open_setAssembled(v, YES);
+            // Hold a short ownership window so repeated native setHidden:NO
+            // events from this same present do not release the "assembled"
+            // flag as stale and re-enter the particle path.
+            axs_open_openActiveUntil = CACurrentMediaTime() + 1.2;
             return;
         }
         axs_dm_log(@"OPEN candidate accepted frame=%@",
@@ -2233,6 +2295,22 @@ static void axs_dm_trigger(NSString *tag) {
             axs_open_scheduleAmapReattach(axs_open_handoffBundle, axs_open_handoffFrame);
         }
         axs_open_lastAcceptAt = 0;   // consume: only the first close is the handoff
+        return;
+    }
+    // .227-reveal4-reattach2: AFTER the replayed Amap card is visible, Amap
+    // switches to its navigation state and closes the floating session a few
+    // seconds later (log9: ~5-6s after "reattach visible, done", no real touch).
+    // This is a genuine native close -- we must NOT swallow it (.reveal3 froze
+    // Amap). But our own dismiss dust + card-hide make the card appear to vanish
+    // and then a second open replays it: the "shows then auto-closes" flicker.
+    // During a short guard window after a successful replay we skip ONLY our
+    // effects and let the native close run untouched.
+    if (axs_open_reattachDoneAt > 0
+        && CACurrentMediaTime() - axs_open_reattachDoneAt < 8.0
+        && [axs_open_handoffBundle isEqualToString:@"com.autonavi.amap"]) {
+        axs_dm_log(@"#%llu %@ skipped (amap navigation switch after replay, native close runs, no dust)",
+                   seq, tag);
+        axs_open_reattachDoneAt = 0;   // consume: guard only the first post-replay close
         return;
     }
     // Any genuine (non-handoff) dismiss invalidates a pending Amap replay.
