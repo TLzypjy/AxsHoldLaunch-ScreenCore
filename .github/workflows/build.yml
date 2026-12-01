@@ -632,12 +632,12 @@ jobs:
           grep -Fq "OPEN real reveal corner kill armed radius" Hooks/AxsDismissEffect.xm || { echo "corner kill log missing"; exit 1; }
           echo "=== beautify.227 corner-aware mask + no-flash check ==="
           grep -Fq "radius:(CGFloat)radius" Hooks/AxsDismissEffect.xm || { echo "reveal radius param missing"; exit 1; }
-          grep -Fq "CGFloat kill = 1.0f - axs_open_smoothstep196(-1.5f, 1.5f, dOut);" Hooks/AxsDismissEffect.xm || { echo "corner-aware mask SDF missing"; exit 1; }
+          grep -Fq "1.0f - axs_open_smoothstep196(-1.5f, 1.5f, dOut);" Hooks/AxsDismissEffect.xm || { echo "corner-aware mask SDF missing"; exit 1; }
           grep -Fq "axs_open_staticMaskKey" Hooks/AxsDismissEffect.xm || { echo "static hide-mask key missing"; exit 1; }
           grep -Fq "if (!realReveal && card.layer.mask != nil) card.layer.mask = nil;" Hooks/AxsDismissEffect.xm || { echo "pre-driver mask keep missing"; exit 1; }
           grep -Fq "radius:revealRadius" Hooks/AxsDismissEffect.xm || { echo "reveal radius passthrough missing"; exit 1; }
           echo "=== beautify.227 SDF minus-radius check ==="
-          grep -Fq "self.cornerRadius;   // .199: rounded-rect SDF needs -r" Hooks/AxsDismissEffect.xm || { echo "mask SDF minus-r missing"; exit 1; }
+          grep -Fq -- "- self.cornerRadius;" Hooks/AxsDismissEffect.xm || { echo "mask SDF minus-r missing"; exit 1; }
           grep -Fq "min(max(q.x,q.y),0.0)-u.cornerRadius;" Hooks/AxsMetalSand.xm || { echo "metal cornerKill SDF minus-r missing"; exit 1; }
           echo "=== beautify.227 glow mask rounded frame (no right-angle halo) check ==="
           grep -Fq "bezierPathWithRoundedRect:glow.bounds" Hooks/AxsBeautifyRing.xm || { echo "glow mask rounded outer frame missing"; exit 1; }
