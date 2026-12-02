@@ -200,6 +200,9 @@ static UIColor *axs_snap_glowColorBase = nil;   // 解析+alpha 补偿后的自�
 // beautify.47：侧贴小窗 3D 侧透视（默认关闭；角度默认 3.0，范围 0..6）
 static BOOL   axs_snap_tiltEnabled = NO;
 static double axs_snap_tiltAngle = 3.0;
+// perfearly1：配置快照代次——每次 refreshConfigSnapshot 成功递增；driver 用它在
+// 静止早退时判断「配置没变」，保证面板改圆角/线宽/颜色后下一帧必定重跑几何。
+static NSInteger axs_ring_configGeneration = 0;
 
 static BOOL axs_ring_enabled(void) {
     // beautify.42：读快照，每帧 tick 零配置读取；saved 通知/挂载时刷新
@@ -326,6 +329,7 @@ static void axs_ring_refreshConfigSnapshot(void) {
         }
         axs_snap_glowColorBase = gc;
         axs_snap_loaded = YES;
+        axs_ring_configGeneration++;   // perfearly1：配置已刷新→作废旧静止签名
     } @catch (NSException *exception) {
         // 快照失败沿用上次值；首次失败用默认兜底，绝不让 SpringBoard 出错
         if (!axs_snap_loaded) {
@@ -999,6 +1003,14 @@ static void axs_ring_detachDriver(NSString *key);   // beautify.95：前置声�
 @property (nonatomic, assign) BOOL tiltShadowWasActive;              // beautify.95：本 driver 是否处于倾斜态（全局计数对账用）
 @property (nonatomic, assign) int scanMissCount;                     // beautify.95：连续缺席扫描次数（宽限期防抖）
 @property (nonatomic, assign) BOOL tiltShadowProbed;                 // beautify.95：SHADOW_PROBE 每次倾斜会话只输出一次
+// perfearly1：静止签名——容器模型几何 + 配置代次未变、无动画、无倾斜时，
+// 跳过 mount 查找/圆角探测/CGPath 重建/glow 重建（可见性提交与 applyTilt 仍在 gate 外）
+@property (nonatomic, assign) CGRect lastStaticBounds;
+@property (nonatomic, assign) CGPoint lastStaticCenter;
+@property (nonatomic, assign) CGRect lastStaticSrcFrame;
+@property (nonatomic, assign) CGFloat lastStaticCorner;
+@property (nonatomic, assign) NSInteger lastStaticGeneration;
+@property (nonatomic, assign) BOOL lastStaticValid;
 - (void)tick;
 @end
 
@@ -1399,6 +1411,33 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
     axs_ring_applyTilt(driver);
 
     @try {
+        // perfearly1：静止 dirty gate——可见性提交与 applyTilt 已在上方逐帧完成，
+        // 这里只门控「重活」（mount 查找 / 圆角探测 / CGPath 重建 / glow 重建）。
+        // 容器模型几何、配置代次、动画、彩虹、倾斜态任一变化都强制走完整路径；
+        // preferModel（layoutSubviews 钩子）路径永远不门控，保证同帧生效（.43 不回归）。
+        do {
+            if (visChanged) break;
+            if (preferModel) break;
+            if (!driver.lastStaticValid) break;
+            if (!CGRectEqualToRect(container.bounds, driver.lastStaticBounds)) break;
+            if (!CGPointEqualToPoint(container.center, driver.lastStaticCenter)) break;
+            if (driver.lastStaticGeneration != axs_ring_configGeneration) break;
+            if (glowAllowed && axs_ring_glowFollowsRainbow()) break;   // conic 动画需逐帧换色
+            if (axs_ring_tiltEnabled() || driver.hasTilt
+                || axs_ring_tiltGlobalRebase || driver.tiltNeedRebase) break;
+            CALayer *fastSrc = driver.realLayer ?: driver.mountLayer;
+            if (fastSrc == nil) break;
+            if ([fastSrc animationForKey:@"bounds"] != nil
+                || [fastSrc animationForKey:@"position"] != nil) break;
+            // 呈现矩形与圆角也要与上次完整同步一致（覆盖原生改 frame/圆角）
+            CALayer *fastPres = fastSrc.presentationLayer;
+            CGRect srcFrameNow = (fastPres != nil) ? fastPres.frame : fastSrc.frame;
+            if (!CGRectEqualToRect(srcFrameNow, driver.lastStaticSrcFrame)) break;
+            CGFloat cornerNow = (driver.realLayer != nil) ? driver.realLayer.cornerRadius : 0.0;
+            if (fabs(cornerNow - driver.lastStaticCorner) > 0.05) break;
+            return;   // 静止：几何/glow 未变，跳过本帧重活
+        } while (0);
+
         double lineWidth = axs_ring_thickness();
         if (lineWidth < 0.5) lineWidth = 0.5;
 
@@ -1563,6 +1602,15 @@ static void axs_ring_syncDriver2(AXSRingLinkDriver *driver, BOOL preferModel) {
         driver.lastGlowEnabled = glowOn;
         driver.lastGlowRange = glowRange;
         driver.lastGlowBrightness = glowBright;
+        // perfearly1：完整几何已应用，记录静止签名供下一帧 gate 比对
+        CALayer *signSrc = driver.realLayer ?: driver.mountLayer;
+        CALayer *signPres = signSrc.presentationLayer;
+        driver.lastStaticBounds = container.bounds;
+        driver.lastStaticCenter = container.center;
+        driver.lastStaticSrcFrame = (signPres != nil) ? signPres.frame : signSrc.frame;
+        driver.lastStaticCorner = (driver.realLayer != nil) ? driver.realLayer.cornerRadius : 0.0;
+        driver.lastStaticGeneration = axs_ring_configGeneration;
+        driver.lastStaticValid = YES;
     } @catch (NSException *exception) {
         axs_ring_log(@"ring sync exception: %@", exception);
     }
@@ -2546,6 +2594,18 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver) {
     @try {
         UIView *container = driver.container;
         if (container == nil) return;
+        // perfearly1：侧倾总开关 OFF 且本 driver 无任何待恢复倾斜态、全局无活跃
+        // 阴影/重采样请求时，整段早退——跳过宿主探测、阴影收集、stale evict、
+        // 矩阵比较（这些是默认关闭侧倾时每帧最重的白跑开销）。
+        // 任一条件不满足都走原完整路径，保证开/关切换、复位、重采样逐帧生效。
+        if (!axs_ring_tiltEnabled()
+            && !driver.hasTilt
+            && driver.tiltVisualWrote.count == 0
+            && axs_ring_tiltShadowActiveCount <= 0
+            && !axs_ring_tiltGlobalRebase
+            && !driver.tiltNeedRebase) {
+            return;
+        }
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
 
         // 视觉宿主探测（节流 1s）：CONTENT/BACKGROUND 分支根，都不含 overlay。

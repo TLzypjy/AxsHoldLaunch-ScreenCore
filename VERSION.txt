@@ -1,3 +1,19 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly1 变更（浮窗常驻卡顿，视觉零变化）：
+- 现象：有浮窗在时手机偏卡，关掉浮窗立即恢复；不开分屏不占性能。
+- 根因：每个浮窗容器常驻一个 60fps CADisplayLink，静止时仍每帧白跑——
+  mount 查找、圆角探测（CGPathGetBoundingBox）、CGPath 重建、glow 色/几何重建，
+  以及 applyTilt 的宿主探测、阴影节点收集、stale evict、矩阵比较（侧倾默认 OFF）。
+- 修复（仅 AxsBeautifyRing.xm，低风险早退，不碰 lvl2200 patch/粒子/高德接力）：
+  1) 静止 dirty gate：容器 bounds/center、几何源 presentation frame、圆角、
+     配置代次、彩虹动画、倾斜态任一变化即走完整路径；静止才跳过几何重活。
+  2) docked/ringAllowed/glowAllowed 轻量判断与 hidden/opacity 提交仍在 gate 外每帧执行，
+     保留 beautify.43 贴边恢复的即时性（不引入 0.2–0.3s 残留回归）。
+  3) applyTilt 总开关早退：侧倾 OFF 且无待恢复倾斜态/阴影/重采样请求时整段跳过。
+  4) 配置快照代次递增：面板改圆角/线宽/颜色后下一帧强制完整同步，不固定旧值。
+  5) 彩虹跟随时强制每帧更新色相；layoutSubviews 的 preferModel 路径永不门控。
+- 效果：静止浮窗从每帧全量同步降为轻量可见性提交，CPU 大幅下降；开关/滑条/贴边
+  切换、高德接力、控制中心收起、层级 patch 全部不受影响。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1 变更（控制中心自动收起）：
 - 现象：lvl2200 patch 后所有浮窗都盖在控制中心上面，控制中心本身不会自动收起。
 - 修复（仅 AxsDismissEffect.xm，运行时调用，不动 ScreenCore 二进制 patch）：
