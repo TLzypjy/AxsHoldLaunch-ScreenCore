@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-perfa"
+VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200"
 BASE_DEB="base/com.susudear.screencore_2.0.5+holdpress.1.deb"
 OUT="out"
 PKG="$OUT/pkg"
@@ -28,10 +28,23 @@ rm -rf "$OUT"
 mkdir -p "$PKG/DEBIAN"
 
 # 1) baseline data + control (ScreenCore dylibs and the prefs bundle binary
-#    stay exactly as shipped by 2.0.5+holdpress.1)
+#    come from 2.0.5+holdpress.1)
 dpkg-deb -x "$BASE_DEB" "$PKG"
 dpkg-deb -e "$BASE_DEB" "$PKG/DEBIAN"
 rm -f "$PKG/DEBIAN/control"
+
+# 1b) binary-patch ScreenCore.dylib (arm64e slice): floating host window level
+#     30.0 -> 2200.0 so a floating window opened from Control Center appears
+#     above Control Center instead of being hidden behind it.
+SC_DYLIB="$PKG/var/jb/Library/MobileSubstrate/DynamicLibraries/ScreenCore.dylib"
+python3 patch_screencore_level.py "$SC_DYLIB"
+# patching bytes invalidates the original code signature; pseudo-sign again so
+# both the plain deb and the roothide variant carry a valid signature before
+# patch.sh re-signs with -Hsha256 anyway.
+if command -v ldid >/dev/null 2>&1; then
+    ldid -S "$SC_DYLIB"
+    echo "re-signed patched ScreenCore.dylib with ldid -S"
+fi
 
 # 2) overlay: the three patched files in ScreenCorePrefs.bundle
 BUNDLE="$PKG/var/jb/Library/PreferenceBundles/ScreenCorePrefs.bundle"

@@ -1,3 +1,19 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200 变更（控制中心 WiFi 浮窗遮挡修复，二进制 patch）：
+- 现象：控制中心点 WiFi 设置项，粒子走了但真浮窗不出来；手动关掉控制中心后浮窗才露。
+- 根因（逆向 ScreenCore.dylib arm64e slice 确认）：SCFloatingSceneManager 的
+  sc_ensureHostHierarchy 在 0x45270 用 `fmov d0,#30.0` 把 SCFloatingHostWindow 的
+  windowLevel 写死为 30.0，远低于控制中心窗口 → 浮窗被盖住。粒子层是 UIWindowLevelAlert+500
+  (=2500) 故能穿过控制中心被看到，二者层级不同造成"动画走了窗没出"错觉。
+- 修复（二进制 patch，仅 arm64e slice，roothide 包用这个架构）：
+  1) 0x45270 原 `fmov d0,#30.0` 改为 `b 0x95548`（__TEXT 段尾全0代码洞）。
+  2) 0x95548 trampoline：adrp x16,#0x90000 + ldr d0,[x16,#0x798]（复用现成常量 2200.0）
+     + b 0x45274，跳回原 `mov x0,x22; bl setWindowLevel:`。
+  3) 效果：浮窗层级 30.0 → 2200.0（UIWindowLevelAlert+200），高于控制中心，低于锁屏/系统弹窗。
+- 安全：只改 4 字节原指令 + 12 字节代码洞；无 Mach-O 结构改动、无 PAC 指针改动；
+  patch 后 ldid -S 重签，roothide patch.sh 再 -Hsha256 重签。arm64 slice、粒子/Dismiss/
+  shader/quad/高德接力/spring/mask 预计算一律未动。CI 增加最终 deb 内 patch 字节校验。
+- 注意：这是全局层级改动——所有浮窗都会盖过控制中心（不止 WiFi 场景）；ScreenCore 更新会使 patch 失效。
+
 beautify.227-spring2-reveal4-reattach2-perfa 变更（呼出卡顿优化，视觉零变化）：
 - 根因：AXSOpenRevealDriver 的 paintAtTime 每个显示帧在主线程对 22000×density（上限 48000）
   个格子重算 hash + orderBase + 圆角 SDF 的 sqrtf —— 高密度下每帧数万次浮点，是呼出卡顿主因。
