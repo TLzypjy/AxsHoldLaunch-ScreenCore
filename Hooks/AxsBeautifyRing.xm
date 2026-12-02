@@ -924,6 +924,7 @@ static void axs_ring_applyTilt(AXSRingLinkDriver *driver);
 static void axs_ring_resetTilt(AXSRingLinkDriver *driver);
 
 static void axs_ring_detachDriver(NSString *key);   // beautify.95：前置声明（tick 自检自拆用，定义在后部）
+static BOOL axs_ring_tiltGlobalRebase;              // perfearly1：前置声明（原定义在 1620 行，默认 NO）
 
 @interface AXSRingLinkDriver : NSObject
 @property (nonatomic, assign) NSInteger deadFrames;   // beautify.95：容器离层连续帧计数（无扫描模式自检自拆）
@@ -1665,7 +1666,7 @@ static void axs_ring_syncDriver(AXSRingLinkDriver *driver) {
 
 // 原生方法命中标记（hook 内设置，applyTilt 消费）：跨 driver 共享，命中后下一个
 // displayLink 帧对所有 driver 重新采样 base。triggerName 记录是哪个原生方法触发。
-static BOOL axs_ring_tiltGlobalRebase = NO;
+// perfearly1：axs_ring_tiltGlobalRebase 已前置声明于文件前部（供 dirty gate 使用）。
 static NSString *axs_ring_tiltTriggerName = @"displayLink";
 static void axs_ring_noteNativeTrigger(NSString *name) {
     axs_ring_tiltGlobalRebase = YES;
