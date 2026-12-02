@@ -1736,6 +1736,25 @@ static BOOL axs_cc_classChainContains(Class cls, const char *needle) {
     return NO;
 }
 
+// -Werror builds reject UIApplication.windows (deprecated in iOS 15). Walk
+// foreground window scenes instead; SpringBoard's Control Center window lives
+// in the active scene.
+static NSArray<UIWindow *> *axs_cc_visibleSceneWindows(void) {
+    NSMutableArray<UIWindow *> *result = [NSMutableArray array];
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        for (UIScene *scene in app.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *windowScene = (UIWindowScene *)scene;
+            if (windowScene.activationState != UISceneActivationStateForegroundActive &&
+                windowScene.activationState != UISceneActivationStateForegroundInactive) continue;
+            [result addObjectsFromArray:windowScene.windows];
+        }
+    } @catch (NSException *ignored) {
+    }
+    return result;
+}
+
 static id axs_cc_sharedController(void) {
     Class cls = objc_getClass("SBControlCenterController");
     if (cls == Nil || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
@@ -1758,8 +1777,7 @@ static BOOL axs_cc_controllerVisible(id controller) {
 }
 
 static BOOL axs_cc_windowVisible(void) {
-    UIApplication *app = [UIApplication sharedApplication];
-    for (UIWindow *w in app.windows) {
+    for (UIWindow *w in axs_cc_visibleSceneWindows()) {
         if (w == nil || w.hidden || w.alpha <= 0.01) continue;
         if (axs_cc_classChainContains(object_getClass(w), "ControlCenter")) return YES;
         UIViewController *vc = w.rootViewController;
@@ -1826,8 +1844,7 @@ static void axs_cc_dismissIfOpen(void) {
     if (!visible) return;
     // Fallback for iOS versions where SBControlCenterController no longer
     // implements the dismiss selector but the visible CC view controller does.
-    UIApplication *app = [UIApplication sharedApplication];
-    for (UIWindow *w in app.windows) {
+    for (UIWindow *w in axs_cc_visibleSceneWindows()) {
         if (w == nil || w.hidden || w.alpha <= 0.01) continue;
         UIViewController *vc = w.rootViewController;
         while (vc != nil) {
