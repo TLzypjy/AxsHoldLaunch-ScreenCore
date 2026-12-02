@@ -1718,6 +1718,130 @@ static void axs_open_pollStep(UIView *card, NSInteger polls, CGFloat duration,
     }
 }
 
+// ccdismiss1: Control Center auto-close --------------------------------------
+// lvl2200 makes every floating window sit above Control Center. That fixes the
+// "particles ran but the card stayed hidden behind CC" case, but it also leaves
+// Control Center hanging on screen while the floating card is already there.
+// When a floating container becomes visible we ask SpringBoard to tear Control
+// Center down. Everything here is runtime-only: no private headers, no link
+// symbols, no change to the native level patch, particles or Amap handoff.
+static CFAbsoluteTime axs_cc_lastDismissAt = 0;
+
+static BOOL axs_cc_classChainContains(Class cls, const char *needle) {
+    while (cls != Nil) {
+        const char *name = class_getName(cls);
+        if (name != NULL && strstr(name, needle) != NULL) return YES;
+        cls = class_getSuperclass(cls);
+    }
+    return NO;
+}
+
+static id axs_cc_sharedController(void) {
+    Class cls = objc_getClass("SBControlCenterController");
+    if (cls == Nil || ![cls respondsToSelector:@selector(sharedInstance)]) return nil;
+    @try {
+        return ((id (*)(id, SEL))objc_msgSend)((id)cls, @selector(sharedInstance));
+    } @catch (NSException *ignored) {
+        return nil;
+    }
+}
+
+static BOOL axs_cc_controllerVisible(id controller) {
+    if (controller == nil) return NO;
+    @try {
+        if ([controller respondsToSelector:@selector(isVisible)]) {
+            return ((BOOL (*)(id, SEL))objc_msgSend)(controller, @selector(isVisible));
+        }
+    } @catch (NSException *ignored) {
+    }
+    return NO;
+}
+
+static BOOL axs_cc_windowVisible(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    for (UIWindow *w in app.windows) {
+        if (w == nil || w.hidden || w.alpha <= 0.01) continue;
+        if (axs_cc_classChainContains(object_getClass(w), "ControlCenter")) return YES;
+        UIViewController *vc = w.rootViewController;
+        while (vc != nil) {
+            Class vcClass = object_getClass(vc);
+            if (axs_cc_classChainContains(vcClass, "ControlCenter") ||
+                axs_cc_classChainContains(vcClass, "CCUI")) return YES;
+            vc = vc.presentedViewController;
+        }
+    }
+    return NO;
+}
+
+static void axs_cc_dismissTarget(id target) {
+    if (target == nil) return;
+    @try {
+        if ([target respondsToSelector:@selector(dismissAnimated:completion:)]) {
+            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(
+                target, @selector(dismissAnimated:completion:), YES, nil);
+            return;
+        }
+        if ([target respondsToSelector:@selector(dismissAnimated:)]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(
+                target, @selector(dismissAnimated:), YES);
+        }
+    } @catch (NSException *exception) {
+        axs_dm_log(@"CC dismiss target failed: %@", exception.reason);
+    }
+}
+
+static void axs_cc_dismissViewController(UIViewController *vc) {
+    if (vc == nil) return;
+    @try {
+        if ([vc respondsToSelector:@selector(dismissAnimated:completion:)]) {
+            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(
+                vc, @selector(dismissAnimated:completion:), YES, nil);
+            return;
+        }
+        UIViewController *presenting = vc.presentingViewController;
+        if ([presenting respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
+            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(
+                presenting, @selector(dismissViewControllerAnimated:completion:), YES, nil);
+        } else if ([vc respondsToSelector:@selector(dismissViewControllerAnimated:completion:)]) {
+            ((void (*)(id, SEL, BOOL, id))objc_msgSend)(
+                vc, @selector(dismissViewControllerAnimated:completion:), YES, nil);
+        }
+    } @catch (NSException *exception) {
+        axs_dm_log(@"CC dismiss view controller failed: %@", exception.reason);
+    }
+}
+
+static void axs_cc_dismissIfOpen(void) {
+    CFAbsoluteTime now = CACurrentMediaTime();
+    if (now - axs_cc_lastDismissAt < 1.0) return;
+    id controller = axs_cc_sharedController();
+    BOOL visible = axs_cc_controllerVisible(controller) || axs_cc_windowVisible();
+    // The controller dismiss is a harmless no-op when CC is closed, so call
+    // it whenever the class exists even if our visibility probes came back NO.
+    if (!visible && controller == nil) return;
+    axs_cc_lastDismissAt = now;
+    axs_dm_log(@"CC dismiss requested (controller=%@ visible=%d)",
+               controller != nil ? @"yes" : @"no", visible);
+    axs_cc_dismissTarget(controller);
+    if (!visible) return;
+    // Fallback for iOS versions where SBControlCenterController no longer
+    // implements the dismiss selector but the visible CC view controller does.
+    UIApplication *app = [UIApplication sharedApplication];
+    for (UIWindow *w in app.windows) {
+        if (w == nil || w.hidden || w.alpha <= 0.01) continue;
+        UIViewController *vc = w.rootViewController;
+        while (vc != nil) {
+            Class vcClass = object_getClass(vc);
+            if (axs_cc_classChainContains(vcClass, "ControlCenter") ||
+                axs_cc_classChainContains(vcClass, "CCUI")) {
+                axs_cc_dismissViewController(vc);
+                return;
+            }
+            vc = vc.presentedViewController;
+        }
+    }
+}
+
 static void axs_open_becameVisible(UIView *v) {
     @try {
         // .192: CHECK THE OWNERSHIP WINDOW FIRST. In .191 this test ran LAST,
@@ -1772,6 +1896,9 @@ static void axs_open_becameVisible(UIView *v) {
         }
         if (v.window == nil) return;
         if (v.bounds.size.width < 40 || v.bounds.size.height < 40) return;
+        // ccdismiss1: close Control Center as soon as a real floating card
+        // shows up, before any of the particle/reveal ownership checks.
+        axs_cc_dismissIfOpen();
         CFAbsoluteTime nowT = CACurrentMediaTime();
         NSNumber *gone = objc_getAssociatedObject(v, &axs_open_goneKey);
         CGFloat goneAt = gone ? [gone doubleValue] : -1e9;

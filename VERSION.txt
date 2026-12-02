@@ -1,3 +1,16 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1 变更（控制中心自动收起）：
+- 现象：lvl2200 patch 后所有浮窗都盖在控制中心上面，控制中心本身不会自动收起。
+- 修复（仅 AxsDismissEffect.xm，运行时调用，不动 ScreenCore 二进制 patch）：
+  1) 在 SCFloatingContainerView 真正变为可见（有 window 且尺寸有效）时调用
+     axs_cc_dismissIfOpen。
+  2) 优先取 SBControlCenterController sharedInstance，调用 dismissAnimated:completion:
+     （或 dismissAnimated:）；控制中心未展开时这是无害 no-op。
+  3) 兜底扫描可见 UIWindow，按 ControlCenter / CCUI 类名找到控制中心 VC，
+     调用 dismissAnimated:completion: 或 presentingViewController 的
+     dismissViewControllerAnimated:completion:。
+  4) 1 秒去重；全程 @try/@catch，失败只写日志，不影响粒子、reveal、层级 patch 和高德接力。
+- 效果：控制中心下拉时打开浮窗，控制中心会自动收起；其它场景不受影响。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200 变更（控制中心 WiFi 浮窗遮挡修复，二进制 patch）：
 - 现象：控制中心点 WiFi 设置项，粒子走了但真浮窗不出来；手动关掉控制中心后浮窗才露。
 - 根因（逆向 ScreenCore.dylib arm64e slice 确认）：SCFloatingSceneManager 的
