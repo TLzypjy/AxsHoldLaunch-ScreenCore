@@ -131,11 +131,11 @@ static const char *axs_lpl_className(id obj) {
 }
 
 // --- gesture target ---------------------------------------------------------
-@interface AXSLPLongPressTarget : NSObject
+@interface AXSLPLongPressTarget : NSObject <UIGestureRecognizerDelegate>
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
 @end
 
-static CFABsoluteTime axs_lpl_lastFireAt = 0;   // suppress the tap after a long press
+static CFAbsoluteTime axs_lpl_lastFireAt = 0;   // suppress the tap after a long press
 
 @implementation AXSLPLongPressTarget
 
