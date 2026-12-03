@@ -1,3 +1,21 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress7 变更（原地旋转内容，彻底移除关闭重开）：
+- 用户要求：不要关闭再打开，长按后直接原地切换；且内容仍竖屏。
+- lpress6 日志复盘：`ROTATE target=3 bid=(null)` → 容器上 KVC "session" 取不到值，
+  原生名单+重开路径根本没执行，只走了容器拉宽兜底（内容自然仍竖屏）。
+  而 lpress5 日志证明 [mgr sc_sessionForContainerView:] 能拿到真 session。
+- 新实现（仅 AxsLongPressLandscape.xm）：
+  1) 完全移除：横屏名单读写、sc_closeSession:animated:、waitForPendingSceneClose、
+     openSplit 重开、重试链 —— 按要求不再关闭/重开浮窗。
+  2) session 改从 manager 取（sc_sessionForContainerView:，lpress5 已验证有效）。
+  3) context 搜捕（5 路，全日志记录）：字典按 session 直接查 → key 枚举按
+     sceneIdentifier/bundleIdentifier/containerIdentifier 字符串匹配 → session 的
+     object ivar 扫描（找响应 scene 的）→ KVC context 类键 → 单条目字典兜底。
+     拿到且 [ctx scene] 非空才调 driver sc_updateInterfaceOrientation:forSession:context:。
+  4) toggle 真值改用容器真实 contentOrientation getter（KVC 读取），assoc 兜底。
+  5) 拿不到 context 时只拉宽容器并日志说明，不做任何关闭/重开。
+- 打包断言：CTX hunt 日志 + driver selector 正向检查 + splitLandscapeApplications 反向检查(已移除)。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress6 变更（内容真横屏：原生横屏名单 + 关闭重开）：
 - 现象：lpress5 日志显示 ROTATE mgr/driver/session 都拿到，但 ctx=(nil)——
   driver 的 contexts 字典里查不到 session 对应的 context，走了 session fallback
