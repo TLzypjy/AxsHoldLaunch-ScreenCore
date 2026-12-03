@@ -1,3 +1,16 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2 变更（彩虹光晕 GPU 侧，视觉几乎零变化）：
+- 现象：开了彩虹跑马灯/光晕跟随时，有浮窗除了 CPU 空转还有 GPU 侧开销——
+  光晕色相每帧 [UIColor colorWithHue:] + colorWithAlphaComponent + 取 CGColor，
+  且 updateGlowColor 与 applyGlow 双写 fill/shadow CGColor，大 blur 阴影反复栅格化。
+- 修复（仅 AxsBeautifyRing.xm，低风险，不动 perfearly1 早退/lvl2200 patch/粒子/spring）：
+  1) 色相量化 72 档（5°/档，4s 一圈约 55ms/档），预生成并缓存 UIColor + shadow/fill
+     CGColor；档位未变返回同一对象，updateGlowColor 直接早退不写 layer。
+  2) 彩虹色改由 updateGlowColor 单点写入；applyGlow 不再重复写 fill/shadow CGColor，
+     blur/opacity 变化仍照常更新。独立 lastHueColorObj 避免污染 applyGlow 判定。
+  3) 光晕 blur 取整到整点，滑条微动（<0.5pt）不再触发 shadowPath/几何重建与重栅格化。
+- 视觉：色相最多差 2.5°、blur 最多差 0.5pt，肉眼不可见；conic 渐变自转本就是 layer
+  自带 CA 动画，未改动。关闭彩虹/光晕的用户无感知变化。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly1 变更（浮窗常驻卡顿，视觉零变化）：
 - 现象：有浮窗在时手机偏卡，关掉浮窗立即恢复；不开分屏不占性能。
 - 根因：每个浮窗容器常驻一个 60fps CADisplayLink，静止时仍每帧白跑——

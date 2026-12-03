@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly1"
+VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2"
 BASE_DEB="base/com.susudear.screencore_2.0.5+holdpress.1.deb"
 OUT="out"
 PKG="$OUT/pkg"

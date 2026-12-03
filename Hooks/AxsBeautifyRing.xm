@@ -181,6 +181,8 @@ static BOOL axs_ring_decorEnabled(void);
 // 总闸只在装饰层可见性判断处与子开关做与运算（见 attach/applyGlow/refresh）。
 // beautify.42：偏好快照前置声明（定义在 parseHex 之后）
 static void axs_ring_refreshConfigSnapshot(void);
+// perfearly2：彩虹色相量化缓存（定义在 rainbow 区）；glowColor 前置引用
+static UIColor *axs_ring_rainbowHueCached(void);
 
 // beautify.42：快照变量（声明前置供各 getter 读取；赋值统一在
 // refreshConfigSnapshot 内完成）
@@ -763,12 +765,10 @@ static UIColor *axs_ring_glowColor(void) {
     }
     // beautify.95：其余情况一律彩虹跑马灯——包括光圈外框关闭时，光晕以原光圈
     // 的跑马灯形式独立继续显示（用户明确要求各控制各的：圈关晕仍跑马灯）。
-    // conic 渐变每 4.0s 转一圈（见 makeGradient 的 spin.duration），用同一周期
-    // 与起点算当前色相；光圈开且边框彩虹时与边框色相同步，光圈关时独立循环。
-    double period = 4.0;
-    double t = fmod(CACurrentMediaTime(), period) / period;
-    if (t < 0) t += 1.0;
-    return [UIColor colorWithHue:t saturation:1.0 brightness:1.0 alpha:1.0];
+    // perfearly2：彩虹色相走量化缓存（120 档，3°/档）——同一档返回同一个 UIColor
+    // 对象，使 applyGlow 的 colorChanged 在档位未变时自然为 NO，消除每帧双写。
+    // conic 渐变每 4.0s 转一圈（见 makeGradient 的 spin.duration），周期一致。
+    return axs_ring_rainbowHueCached();
 }
 
 // 是否处于「彩虹跑马灯」：需要每帧刷新光晕色相（不重建几何、不另加动画）。
@@ -800,6 +800,46 @@ static CGFloat axs_ring_glowBrightnessFactor(void) {
 }
 
 // --- 跑马灯：conic 闭环取色 + 渐变层线性旋转（TXT beautify.24 三.3.A） --------
+
+// perfearly2：彩虹光晕色相量化缓存。
+// 旧路径每帧 [UIColor colorWithHue:] + colorWithAlphaComponent + 取 .CGColor，
+// 光晕 inner/outer 各写一次 fill/shadow = 每帧 3 个 UIColor + 多个 CGColor 分配。
+// 量化为 72 档（5°/档，4s 一圈 → 每档 55ms，60fps 下约每 3 帧才换一档），
+// 缓存 UIColor/CGColor，档位未变时返回同一对象，使下游 colorChanged 判定为 NO，
+// 消除重复 CGColor 创建与阴影重栅格化。视觉差异 5° 色相肉眼不可见。
+#define AXS_GLOW_HUE_STEPS 72
+static NSInteger axs_glowHueStepCached = -1;
+static UIColor *axs_glowHueColorCached = nil;
+static CGColorRef axs_glowHueShadowCG = NULL;
+static CGColorRef axs_glowHueFillCG = NULL;
+static double axs_glowHueBrightCached = -1.0;
+
+static UIColor *axs_ring_rainbowHueCached(void) {
+    double period = 4.0;
+    double t = fmod(CACurrentMediaTime(), period) / period;
+    if (t < 0) t += 1.0;
+    NSInteger step = (NSInteger)(t * AXS_GLOW_HUE_STEPS);
+    if (step < 0) step = 0;
+    if (step >= AXS_GLOW_HUE_STEPS) step = AXS_GLOW_HUE_STEPS - 1;
+    double bright = axs_ring_glowBrightnessFactor();
+    if (step != axs_glowHueStepCached || axs_glowHueColorCached == nil
+        || fabs(bright - axs_glowHueBrightCached) > 0.001) {
+        UIColor *c = [UIColor colorWithHue:((double)step / AXS_GLOW_HUE_STEPS)
+                               saturation:1.0 brightness:1.0 alpha:1.0];
+        CGFloat fillAlpha = 0.01 * (CGFloat)bright;
+        UIColor *fc = [c colorWithAlphaComponent:fillAlpha];
+        CGColorRef newShadow = CGColorRetain(c.CGColor);
+        CGColorRef newFill = CGColorRetain(fc.CGColor);
+        if (axs_glowHueShadowCG != NULL) CGColorRelease(axs_glowHueShadowCG);
+        if (axs_glowHueFillCG != NULL) CGColorRelease(axs_glowHueFillCG);
+        axs_glowHueShadowCG = newShadow;
+        axs_glowHueFillCG = newFill;
+        axs_glowHueColorCached = c;
+        axs_glowHueStepCached = step;
+        axs_glowHueBrightCached = bright;
+    }
+    return axs_glowHueColorCached;
+}
 
 static NSArray<UIColor *> *axs_ring_rainbow(void) {
     // HSB 色相均分闭环：12 段 + 首尾同色（hue 0°=360°），conic 收口无缝
@@ -960,6 +1000,7 @@ static BOOL axs_ring_tiltGlobalRebase;              // perfearly1：前置声明
 @property (nonatomic, assign) CGFloat lastGlowInnerOp;     // beautify.42
 @property (nonatomic, assign) CGFloat lastGlowOuterOp;     // beautify.42
 @property (nonatomic, strong) UIColor *lastGlowColorObj;   // beautify.42：上帧光晕颜色
+@property (nonatomic, strong) UIColor *lastHueColorObj;    // perfearly2：上帧彩虹档位对象（独立，避免污染 applyGlow 判定）
 @property (nonatomic, copy) NSString *radiusSource;     // overlayMask|config
 @property (nonatomic, assign) BOOL loggedAttach;
 // beautify.47：3D 侧透视宿主 UIView（同时包住白色背景/黑色内容/装饰层的公共祖先）
@@ -1118,16 +1159,24 @@ static void axs_ring_configGlowLayer(CAShapeLayer *glow, CGRect bounds,
 }
 
 // 每帧只更新光晕颜色（彩虹跟随用），不重建几何、不留隐式动画。
+// perfearly2：改用量化档位缓存的 CGColor；档位未变（同对象）直接早退，
+// 不写 layer、不触发阴影重栅格化。非彩虹路径保持原行为。
 static void axs_ring_updateGlowColor(AXSRingLinkDriver *driver) {
-    UIColor *color = axs_ring_glowColor();
+    BOOL rainbow = axs_ring_glowFollowsRainbow();
+    UIColor *color = axs_ring_glowColor();     // 彩虹时走缓存，档位未变返回同一对象
+    if (rainbow && driver.lastHueColorObj == color) return;
     CGFloat fillAlpha = 0.01 * axs_ring_glowBrightnessFactor();   // beautify.32 亮度缩放 alpha
+    CGColorRef shadowCG = rainbow && axs_glowHueShadowCG != NULL ? axs_glowHueShadowCG : color.CGColor;
+    CGColorRef fillCG = rainbow && axs_glowHueFillCG != NULL ? axs_glowHueFillCG
+                                                            : [color colorWithAlphaComponent:fillAlpha].CGColor;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    driver.glowInner.fillColor = [color colorWithAlphaComponent:fillAlpha].CGColor;
-    driver.glowInner.shadowColor = color.CGColor;
-    driver.glowOuter.fillColor = [color colorWithAlphaComponent:fillAlpha].CGColor;
-    driver.glowOuter.shadowColor = color.CGColor;
+    driver.glowInner.fillColor = fillCG;
+    driver.glowInner.shadowColor = shadowCG;
+    driver.glowOuter.fillColor = fillCG;
+    driver.glowOuter.shadowColor = shadowCG;
     [CATransaction commit];
+    if (rainbow) driver.lastHueColorObj = color;   // 记录档位对象供下帧早退
 }
 
 // 用窗口矩形 + 圆角 + 范围配置两层柔光；range<=0 / 关闭 / 亮度0 则隐藏两层。
@@ -1143,8 +1192,10 @@ static void axs_ring_applyGlow(AXSRingLinkDriver *driver, CGRect bounds,
         return;
     }
     CGFloat r = (CGFloat)axs_ring_clamp(range, 0.0, 200.0);
-    CGFloat innerBlur = (CGFloat)axs_ring_clamp(r * 0.30, 1.0, 60.0);
-    CGFloat outerBlur = (CGFloat)axs_ring_clamp(r * 0.85, 2.0, 170.0);
+    // perfearly2：blur 取整到整点——滑条微动（<0.5pt）不再触发 shadowPath/几何重建
+    // 与阴影重栅格化，视觉差异 <0.5pt 不可见。
+    CGFloat innerBlur = (CGFloat)round(axs_ring_clamp(r * 0.30, 1.0, 60.0));
+    CGFloat outerBlur = (CGFloat)round(axs_ring_clamp(r * 0.85, 2.0, 170.0));
     // beautify.225：mask 外框会裁切阴影，而 CALayer 阴影视觉扩散约 2x shadowRadius；
     // 旧 pad 只留 1x blur + 8，大范围(200→blur170)时阴影冲出外框被方角硬切出直角边。
     // 留 2x blur 让阴影在触及外框前自然衰减。
@@ -1166,6 +1217,12 @@ static void axs_ring_applyGlow(AXSRingLinkDriver *driver, CGRect bounds,
                     || fabs(driver.lastGlowGeomRadius - pathRadius) > 0.05
                     || fabs(driver.lastGlowGeomPad - pad) > 0.5;  // .225: pad 随范围变化，外框需重建
     BOOL colorChanged = driver.lastGlowColorObj == nil || ![color isEqual:driver.lastGlowColorObj];
+    // perfearly2：彩虹色已由 updateGlowColor 单点写入（量化缓存），此处不再重复
+    // 写 fill/shadow CGColor；blur/opacity 变化仍走 innerChanged/outerChanged 分支。
+    if (axs_ring_glowFollowsRainbow()) {
+        colorChanged = NO;
+        driver.lastGlowColorObj = color;
+    }
     BOOL innerChanged = fabs(driver.lastGlowInnerBlur - innerBlur) > 0.05
                      || fabs(driver.lastGlowInnerOp - innerOp) > 0.002;
     BOOL outerChanged = fabs(driver.lastGlowOuterBlur - outerBlur) > 0.05
