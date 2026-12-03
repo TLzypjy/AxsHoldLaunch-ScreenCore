@@ -1,3 +1,16 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8 变更（修复 context 搜捕：contexts 是 NSMapTable 不是 NSDictionary）：
+- lpress7 真机日志一锤定音：`CTX hunt: contexts not a dict (NSConcreteMapTable)` ——
+  driver 的 contexts 容器是 NSMapTable，lpress7 用 isKindOfClass:NSDictionary 判断
+  直接把它跳过了，五路搜捕全部没机会执行。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 改为鸭子类型判断 respondsToSelector:@selector(objectForKey:)，NSMapTable 原生支持
+     objectForKey:/count/快速枚举，全部按 NSMapTable 调用。
+  2) 直查 key 新增 container（context 可能按容器视图做 key），session 直查保留。
+  3) 枚举 dump 前六条 key（类名+描述）与 value 类名；identifier 字符串匹配保留；
+     单条目兜底改为记 firstKey 再 objectForKey:。
+  4) ivar 扫描/KVC 兜底路径保留。日志标记 lpress8。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress7 变更（原地旋转内容，彻底移除关闭重开）：
 - 用户要求：不要关闭再打开，长按后直接原地切换；且内容仍竖屏。
 - lpress6 日志复盘：`ROTATE target=3 bid=(null)` → 容器上 KVC "session" 取不到值，

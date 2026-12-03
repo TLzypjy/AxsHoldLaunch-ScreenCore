@@ -261,15 +261,27 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
         axs_lpl_log(@"CTX hunt: driver has no contexts getter");
         return nil;
     }
-    id dict = ((id (*)(id, SEL))objc_msgSend)(driver, sCtx);
-    if (![dict isKindOfClass:[NSDictionary class]]) {
-        axs_lpl_log(@"CTX hunt: contexts not a dict (%s)", axs_lpl_className(dict));
+    id map = ((id (*)(id, SEL))objc_msgSend)(driver, sCtx);
+    // lpress7 device log: the driver's contexts container is an
+    // NSConcreteMapTable (NSMapTable), NOT an NSDictionary -- an
+    // isKindOfClass:NSDictionary gate skipped it entirely. NSMapTable still
+    // answers objectForKey:, count and fast enumeration, so use duck typing.
+    if (![map respondsToSelector:@selector(objectForKey:)]) {
+        axs_lpl_log(@"CTX hunt: contexts unusable (%s)", axs_lpl_className(map));
     } else {
-        NSDictionary *d = (NSDictionary *)dict;
-        axs_lpl_log(@"CTX hunt dict count=%lu", (unsigned long)d.count);
-        id direct = [d objectForKey:session];
+        NSUInteger cnt = 0;
+        if ([map respondsToSelector:@selector(count)]) {
+            cnt = [(NSMapTable *)map count];
+        }
+        axs_lpl_log(@"CTX hunt map count=%lu", (unsigned long)cnt);
+        id direct = [(NSMapTable *)map objectForKey:session];
         if (direct != nil) {
             axs_lpl_log(@"CTX hunt: direct session key hit (%s)", axs_lpl_className(direct));
+            return direct;
+        }
+        direct = [(NSMapTable *)map objectForKey:container];
+        if (direct != nil) {
+            axs_lpl_log(@"CTX hunt: direct container key hit (%s)", axs_lpl_className(direct));
             return direct;
         }
         NSMutableSet *cands = [NSMutableSet set];
@@ -284,21 +296,23 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
             axs_lpl_log(@"CTX hunt id candidates: %@", cands);
         }
         unsigned int dumped = 0;
-        for (id k in d) {
+        id firstKey = nil;
+        for (id k in map) {   // NSMapTable supports fast enumeration
+            if (firstKey == nil) firstKey = k;
             if (dumped++ < 6) {
                 NSString *desc = [k isKindOfClass:[NSString class]] ? (NSString *)k
-                                  : [NSString stringWithFormat:@"<%s>", axs_lpl_className(k)];
+                                  : [NSString stringWithFormat:@"<%s> %@", axs_lpl_className(k), k];
                 axs_lpl_log(@"CTX key[%u] %@ -> %s", dumped, desc,
-                            axs_lpl_className([d objectForKey:k]));
+                            axs_lpl_className([(NSMapTable *)map objectForKey:k]));
             }
             if ([k isKindOfClass:[NSString class]] && [cands containsObject:k]) {
                 axs_lpl_log(@"CTX hunt: identifier key hit");
-                return [d objectForKey:k];
+                return [(NSMapTable *)map objectForKey:k];
             }
         }
-        if (d.count == 1) {
-            id v = d.allValues.firstObject;
-            axs_lpl_log(@"CTX hunt: single-entry dict -> %s", axs_lpl_className(v));
+        if (cnt == 1 && firstKey != nil) {
+            id v = [(NSMapTable *)map objectForKey:firstKey];
+            axs_lpl_log(@"CTX hunt: single-entry map -> %s", axs_lpl_className(v));
             return v;
         }
     }
@@ -604,7 +618,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress7)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
