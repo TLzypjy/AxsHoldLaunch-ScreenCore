@@ -227,8 +227,8 @@ static NSMutableArray *axs_lpl_readLandscapeList(void) {
             CFSTR("splitLandscapeApplications"),
             CFSTR("com.susudear.screencoreprefs")));
         if ([v isKindOfClass:[NSArray class]]) {
-            for (id item in v) {
-                if ([item isKindOfClass:[NSString class]] && item.length > 0) [out addObject:item];
+            for (NSString *item in v) {
+                if (item.length > 0) [out addObject:item];
             }
         }
     } @catch (NSException *ignored) { }
