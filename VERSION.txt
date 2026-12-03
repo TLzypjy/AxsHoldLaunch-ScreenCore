@@ -1,3 +1,25 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress5 变更（内容真正横屏 + 长按 toggle 竖屏/横屏）：
+- 用户诉求：长按顶部 → 当前浮窗切换为横屏且"内容也横屏显示"；再次长按 → 切回竖屏。
+- 二进制分析结论（关键）：
+  1) sc_applyContentOrientation: 只改容器 frame（写 contentOrientation ivar + delegate 回调），
+     不碰 scene/context 方向 —— 这就是 lpress4"容器变宽、内容竖排"的根因。
+  2) 真正让 app 内容旋转的是 SCSystemSceneDriver 的
+     sc_updateInterfaceOrientation:forSession:context: (B40@0:8q16@24@32)：
+     它向 scene 发方向变更并重新 setContentHostView:referenceSize:interfaceOrientation:。
+  3) session = [SCSystemSceneManager sc_sharedManager] sc_sessionForContainerView:container；
+     context = [[driver contexts] objectForKey:session]；
+     合法方向值 1=Portrait 2=PortraitUpsideDown 3=LandscapeLeft 4=LandscapeRight。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 新增运行时桥接：axs_lpl_sharedForSelector / axs_lpl_sig（严格校验方法签名），
+     全部 @try 保护，私有 API 缺失时降级为"仅容器方向"，不崩 SpringBoard。
+  2) axs_lpl_rotateContainer：先调 driver 旋转内容，再对唯一容器调一次 sc_applyContentOrientation:。
+  3) 长按 toggle：用 associated object 记录每个浮窗横竖状态，长按在 3(横)/1(竖) 之间切换；
+     多浮窗各自独立。松手打戳吞全屏逻辑保留。
+  4) 加载日志标记 lpress5。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+- 兜底：若 driver.contexts 拿不到 context，降级调 session 的 sc_updateInterfaceOrientation:；
+  再不行仅容器方向。日志 ROTATE 行记录每一步命中情况，便于真机诊断。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress4 变更（修浮窗变小方块回归）：
 - 现象：lpress3 长按后浮窗缩成小方块（用户截图），而不是横屏宽窗。
 - 根因：lpress3 除 sc_applyContentOrientation: 外又加了 setContentOrientation:，

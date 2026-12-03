@@ -147,6 +147,124 @@ static const char *axs_lpl_className(id obj) {
     @catch (NSException *ignored) { return "(?)"; }
 }
 
+// --- lpress5: runtime bridge to ScreenCore's REAL content-rotation API ------
+// sc_applyContentOrientation: only resizes the container frame. The app content
+// itself is rotated by SCSystemSceneDriver's
+// sc_updateInterfaceOrientation:forSession:context: (confirmed by binary
+// analysis: it mutates the scene's interface orientation and re-attaches the
+// content host view). Everything below is discovered at runtime and guarded,
+// so a missing/changed selector degrades to "container only" instead of
+// crashing SpringBoard.
+
+// Find a live singleton that can answer `sel`. Known ScreenCore classes first,
+// then a guarded broad scan (same proven pattern as the AMAP reattach code).
+static id axs_lpl_sharedForSelector(SEL sel) {
+    if (sel == NULL) return nil;
+    NSArray *singletonNames = @[@"sc_sharedManager", @"sc_sharedDriver",
+                                @"sc_sharedController", @"sharedManager",
+                                @"sharedInstance"];
+    NSArray *knownClasses = @[@"SCFloatingSceneManager", @"SCSystemSceneDriver"];
+    for (NSString *cn in knownClasses) {
+        Class c = objc_getClass([cn UTF8String]);
+        if (c == Nil) continue;
+        for (NSString *sn in singletonNames) {
+            SEL s = NSSelectorFromString(sn);
+            if (![c respondsToSelector:s]) continue;
+            id o = ((id (*)(id, SEL))objc_msgSend)((id)c, s);
+            if (o != nil && [o respondsToSelector:sel]) return o;
+        }
+    }
+    unsigned int count = 0;
+    Class *classes = objc_copyClassList(&count);
+    if (classes == NULL) return nil;
+    id found = nil;
+    for (unsigned int i = 0; i < count && found == nil; i++) {
+        Class c = classes[i];
+        for (NSString *sn in singletonNames) {
+            SEL s = NSSelectorFromString(sn);
+            if (![c respondsToSelector:s]) continue;
+            id o = ((id (*)(id, SEL))objc_msgSend)((id)c, s);
+            if (o != nil && [o respondsToSelector:sel]) { found = o; break; }
+        }
+    }
+    free(classes);
+    return found;
+}
+
+// Verify an object's method takes exactly `types.count` non-self args, each
+// starting with the expected type code (e.g. q = long long, @ = object).
+static BOOL axs_lpl_sig(id obj, SEL sel, NSArray *types) {
+    if (obj == nil || sel == 0) return NO;
+    Method m = class_getInstanceMethod([obj class], sel);
+    if (m == NULL) return NO;
+    if (method_getNumberOfArguments(m) != types.count + 2) return NO;
+    for (NSUInteger i = 0; i < types.count; i++) {
+        char *t = method_copyArgumentType(m, (unsigned)(i + 2));
+        const char *want = [types[i] UTF8String];
+        BOOL ok = (t != NULL && want != NULL && t[0] == want[0]);
+        if (t != NULL) free(t);
+        if (!ok) return NO;
+    }
+    return YES;
+}
+
+// Rotate BOTH the app content and the container. `toLandscape` toggles.
+static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
+    NSInteger orient = toLandscape ? 3 : 1;   // 1=Portrait, 3=LandscapeLeft
+    axs_lpl_log(@"ROTATE target=%ld container=%s", (long)orient, axs_lpl_className(container));
+
+    // 1) Try the driver's real content-rotation path.
+    SEL sSession = NSSelectorFromString(@"sc_sessionForContainerView:");
+    SEL sUpdate  = NSSelectorFromString(@"sc_updateInterfaceOrientation:forSession:context:");
+    id mgr = axs_lpl_sharedForSelector(sSession);
+    id driver = axs_lpl_sharedForSelector(sUpdate);
+    axs_lpl_log(@"ROTATE mgr=%s driver=%s", axs_lpl_className(mgr), axs_lpl_className(driver));
+
+    id session = nil;
+    if (mgr != nil && [mgr respondsToSelector:sSession] &&
+        axs_lpl_sig(mgr, sSession, @[@"@"])) {
+        session = ((id (*)(id, SEL, id))objc_msgSend)(mgr, sSession, container);
+    }
+    axs_lpl_log(@"ROTATE session=%s", axs_lpl_className(session));
+
+    if (driver != nil && session != nil &&
+        [driver respondsToSelector:sUpdate] &&
+        axs_lpl_sig(driver, sUpdate, @[@"q", @"@", @"@"])) {
+        id ctx = nil;
+        SEL sCtx = NSSelectorFromString(@"contexts");
+        if ([driver respondsToSelector:sCtx]) {
+            id ctxs = ((id (*)(id, SEL))objc_msgSend)(driver, sCtx);
+            if ([ctxs isKindOfClass:[NSDictionary class]]) {
+                ctx = [(NSDictionary *)ctxs objectForKey:session];
+            }
+        }
+        axs_lpl_log(@"ROTATE ctx=%s", axs_lpl_className(ctx));
+        if (ctx != nil) {
+            BOOL ok = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
+                driver, sUpdate, orient, session, ctx);
+            axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d", (long)orient, ok ? 1 : 0);
+        } else {
+            // No context available: fall back to the session-level setter.
+            SEL sSess = NSSelectorFromString(@"sc_updateInterfaceOrientation:");
+            if ([session respondsToSelector:sSess] && axs_lpl_sig(session, sSess, @[@"q"])) {
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(session, sSess, orient);
+                axs_lpl_log(@"ROTATE session fallback orient=%ld", (long)orient);
+            } else {
+                axs_lpl_log(@"ROTATE no context + no session setter -> container only");
+            }
+        }
+    } else {
+        axs_lpl_log(@"ROTATE driver path unavailable -> container only");
+    }
+
+    // 2) Container frame: single call on the owning container (proven safe).
+    SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
+    if ([container respondsToSelector:sApply] && axs_lpl_sig(container, sApply, @[@"q"])) {
+        ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+        axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
+    }
+}
+
 // --- gesture target ---------------------------------------------------------
 @interface AXSLPLongPressTarget : NSObject <UIGestureRecognizerDelegate>
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
@@ -225,45 +343,19 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         axs_lpl_log(@"LONG press: container=%s frame=%@",
                     axs_lpl_className(container), NSStringFromCGRect(container.frame));
 
-        // lpress4: rotate via ScreenCore's OWN container setter, exactly ONCE,
-        // on the owning SCFloatingContainerView only.
-        // lpress3 regression: it ALSO called setContentOrientation: and probed
-        // the responder chain + subviews, so BOTH selectors fired 4x each on
-        // nested containers -> the floating window collapsed into a small
-        // square (user-reported). lpress2's single sc_applyContentOrientation:
-        // call is proven to widen the window correctly, so keep it minimal.
-        SEL sel = NSSelectorFromString(@"sc_applyContentOrientation:");
-        BOOL applied = NO;
-        if (sel != 0 && [container respondsToSelector:sel]) {
-            Method m = class_getInstanceMethod([container class], sel);
-            const char *enc = m ? method_getTypeEncoding(m) : "";
-            // Single integer argument? enc like "v24@0:8q16".
-            BOOL integerArg = NO;
-            if (enc != NULL) {
-                const char *colon = strchr(enc, ':');
-                if (colon != NULL) {
-                    const char *a = colon + 1;
-                    while (*a && ((*a >= '0' && *a <= '9'))) a++;
-                    while (*a && strchr("rnNoORV", *a)) a++;
-                    integerArg = (*a == 'q' || *a == 'i' || *a == 'l');
-                }
-            }
-            axs_lpl_log(@"LONG press candidate sc_applyContentOrientation: on container enc=%s intArg=%d",
-                        enc ? enc : "?", integerArg ? 1 : 0);
-            if (integerArg) {
-                NSInteger landscapeValue = 3;   // UIInterfaceOrientationLandscapeLeft
-                @try {
-                    ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sel, landscapeValue);
-                    applied = YES;
-                    axs_lpl_log(@"LONG press APPLIED sc_applyContentOrientation: value=3 (single call)");
-                } @catch (NSException *e) {
-                    axs_lpl_log(@"LONG press call raised %@: %@", [e name], [e reason]);
-                }
-            }
-        }
-        if (!applied) {
-            axs_lpl_log(@"LONG press: sc_applyContentOrientation: not callable on container");
-        }
+        // lpress5: TOGGLE portrait <-> landscape on each long press.
+        // Per-container state is stored via associated object so multiple
+        // floating windows keep independent orientations.
+        static char axs_lpl_isLandscapeKey;
+        NSNumber *stateObj = objc_getAssociatedObject(container, &axs_lpl_isLandscapeKey);
+        BOOL wasLandscape = [stateObj respondsToSelector:@selector(boolValue)] ? [stateObj boolValue] : NO;
+        BOOL toLandscape = !wasLandscape;
+        objc_setAssociatedObject(container, &axs_lpl_isLandscapeKey,
+                                 @(toLandscape), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        axs_lpl_log(@"LONG press toggle %s -> %s",
+                    wasLandscape ? "landscape" : "portrait",
+                    toLandscape ? "landscape" : "portrait");
+        axs_lpl_rotateContainer(container, toLandscape);
     } @catch (NSException *e) {
         axs_lpl_log(@"LONG press exception %@: %@", [e name], [e reason]);
     }
@@ -386,7 +478,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress4)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress5)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
