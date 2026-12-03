@@ -225,61 +225,44 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         axs_lpl_log(@"LONG press: container=%s frame=%@",
                     axs_lpl_className(container), NSStringFromCGRect(container.frame));
 
-        // lpress3: call BOTH orientation paths. sc_applyContentOrientation:
-        // resizes the container (proven) but does not rotate the app content;
-        // setContentOrientation: is the scene's own content-direction setter.
-        // Probe the container, its responder chain, and its subviews (the
-        // scene content host), and log every candidate for diagnosis.
-        NSMutableArray *targets = [NSMutableArray array];
-        if (container != nil) [targets addObject:container];
-        id resp = container.nextResponder;
-        if (resp != nil) [targets addObject:resp];
-        for (UIView *sub in container.subviews) {
-            if (sub != nil) [targets addObject:sub];
-            id sr = sub.nextResponder;
-            if (sr != nil) [targets addObject:sr];
-        }
-        NSArray *selectors = @[
-            @"setContentOrientation:",            // scene content direction (try first)
-            @"sc_applyContentOrientation:",       // container resize (confirmed v24@0:8q16)
-        ];
-        NSInteger landscapeValue = 3;              // UIInterfaceOrientationLandscapeLeft
+        // lpress4: rotate via ScreenCore's OWN container setter, exactly ONCE,
+        // on the owning SCFloatingContainerView only.
+        // lpress3 regression: it ALSO called setContentOrientation: and probed
+        // the responder chain + subviews, so BOTH selectors fired 4x each on
+        // nested containers -> the floating window collapsed into a small
+        // square (user-reported). lpress2's single sc_applyContentOrientation:
+        // call is proven to widen the window correctly, so keep it minimal.
+        SEL sel = NSSelectorFromString(@"sc_applyContentOrientation:");
         BOOL applied = NO;
-        for (NSString *name in selectors) {
-            SEL sel = NSSelectorFromString(name);
-            if (sel == 0) continue;
-            for (id target in targets) {
-                if (target == nil || ![target respondsToSelector:sel]) continue;
-                Method m = class_getInstanceMethod([target class], sel);
-                const char *enc = m ? method_getTypeEncoding(m) : "";
-                // Single integer argument? enc like "v24@0:8q16".
-                BOOL integerArg = NO;
-                if (enc != NULL) {
-                    const char *colon = strchr(enc, ':');
-                    if (colon != NULL) {
-                        const char *a = colon + 1;
-                        while (*a && ((*a >= '0' && *a <= '9'))) a++;
-                        while (*a && strchr("rnNoORV", *a)) a++;
-                        integerArg = (*a == 'q' || *a == 'i' || *a == 'l');
-                    }
+        if (sel != 0 && [container respondsToSelector:sel]) {
+            Method m = class_getInstanceMethod([container class], sel);
+            const char *enc = m ? method_getTypeEncoding(m) : "";
+            // Single integer argument? enc like "v24@0:8q16".
+            BOOL integerArg = NO;
+            if (enc != NULL) {
+                const char *colon = strchr(enc, ':');
+                if (colon != NULL) {
+                    const char *a = colon + 1;
+                    while (*a && ((*a >= '0' && *a <= '9'))) a++;
+                    while (*a && strchr("rnNoORV", *a)) a++;
+                    integerArg = (*a == 'q' || *a == 'i' || *a == 'l');
                 }
-                axs_lpl_log(@"LONG press candidate %@ on %s enc=%s intArg=%d",
-                            name, axs_lpl_className(target), enc ? enc : "?", integerArg ? 1 : 0);
-                if (!integerArg) continue;
+            }
+            axs_lpl_log(@"LONG press candidate sc_applyContentOrientation: on container enc=%s intArg=%d",
+                        enc ? enc : "?", integerArg ? 1 : 0);
+            if (integerArg) {
+                NSInteger landscapeValue = 3;   // UIInterfaceOrientationLandscapeLeft
                 @try {
-                    ((void (*)(id, SEL, NSInteger))objc_msgSend)(
-                        target, sel, landscapeValue);
+                    ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sel, landscapeValue);
                     applied = YES;
-                    axs_lpl_log(@"LONG press APPLIED %@ value=%ld on %s",
-                                name, (long)landscapeValue, axs_lpl_className(target));
+                    axs_lpl_log(@"LONG press APPLIED sc_applyContentOrientation: value=3 (single call)");
                 } @catch (NSException *e) {
-                    axs_lpl_log(@"LONG press call raised %@: %@",
-                                [e name], [e reason]);
+                    axs_lpl_log(@"LONG press call raised %@: %@", [e name], [e reason]);
                 }
             }
         }
         if (!applied) {
-            axs_lpl_log(@"LONG press: no callable orientation setter found (inspection only)");
+            axs_lpl_log(@"LONG press: sc_applyContentOrientation: not callable on container");
         }
     } @catch (NSException *e) {
         axs_lpl_log(@"LONG press exception %@: %@", [e name], [e reason]);
@@ -403,7 +386,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress2)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress4)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

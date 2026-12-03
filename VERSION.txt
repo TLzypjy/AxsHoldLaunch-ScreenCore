@@ -1,3 +1,17 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress4 变更（修浮窗变小方块回归）：
+- 现象：lpress3 长按后浮窗缩成小方块（用户截图），而不是横屏宽窗。
+- 根因：lpress3 除 sc_applyContentOrientation: 外又加了 setContentOrientation:，
+  并把目标扩到 responder/subviews 探测；日志显示两个 selector 各在 SCFloatingContainerView
+  上连调 4 次（共 8 次），方向状态被反复改写导致容器布局错乱缩成小方块。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 移除 setContentOrientation: 与所有多目标探测；只对唯一的 SCFloatingContainerView
+     调用一次 sc_applyContentOrientation: value=3（lpress2 已证明单次调用可正常拉宽）。
+  2) 保留 lpress3 的吞 tap 修复（松手 Ended 时打戳，0.8s 窗口，避免横屏后立刻全屏）。
+  3) 加载日志标记更新为 lpress4，便于真机辨认版本。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+- 已知限制：内容是否真正横屏由 ScreenCore 的 splitLandscapeApplications 名单决定，
+  单次方向 setter 只调整容器方向；内容横屏属后续独立需求，本版不掺入以免再引入回归。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress3 变更（修全屏误触 + 内容横屏诊断）：
 - 现象：lpress2 长按后容器变宽成功，但①紧跟着又变全屏；②内容仍是竖排（左黑右白）。
 - 根因①：吞 tap 的时间戳打在长按 BEGAN，只有 0.35s 窗口；松手 tap 在 0.7s 后发生，窗口已过期，全屏照常触发。
