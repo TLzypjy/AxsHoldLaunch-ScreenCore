@@ -463,12 +463,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         // getter, q24) so state survives view recreation; fall back to a
         // per-container associated object when KVC fails.
         static char axs_lpl_isLandscapeKey;
-        NSNumber *cur = nil;
-        @try { cur = [(UIView *)container valueForKey:@"contentOrientation"]; }
+        NSNumber *curOrient = nil;
+        @try { curOrient = [(UIView *)container valueForKey:@"contentOrientation"]; }
         @catch (NSException *ignored) { }
         BOOL wasLandscape;
-        if ([cur respondsToSelector:@selector(integerValue)]) {
-            NSInteger o = [cur integerValue];
+        if ([curOrient respondsToSelector:@selector(integerValue)]) {
+            NSInteger o = [curOrient integerValue];
             wasLandscape = (o == 3 || o == 4);
             axs_lpl_log(@"LONG press current contentOrientation=%ld", (long)o);
         } else {
