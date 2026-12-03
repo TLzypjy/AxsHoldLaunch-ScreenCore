@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <dispatch/dispatch.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -15,8 +16,10 @@ void MSHookMessageEx(Class cls, SEL sel, IMP replacement, IMP *result);
 #endif
 
 // ---------------------------------------------------------------------------
-// lpress1: long-press the floating window's TOP gesture region to rotate the
+// lpress2: long-press the floating window's TOP gesture region to rotate the
 // floating content to landscape (wider window, landscape app content).
+// Switch: "长按顶部横屏" = HoldPressLandscapeEnabled in com.axs.holdlaunch,
+// placed right below "反转长按动作" in the settings panel.
 //
 // Design goals (this is a NEW, self-contained module):
 //   1. Do not modify any existing hook (particles / spring / Amap handoff /
@@ -25,8 +28,8 @@ void MSHookMessageEx(Class cls, SEL sel, IMP replacement, IMP *result);
 //      private class by name so a missing class can never abort the process.
 //   3. Everything runs inside @try/@catch and only ever ADDS a gesture
 //      recognizer. If discovery fails, we log and do nothing.
-//   4. A preference switch (splitLongPressLandscapeEnabled, default ON) can
-//      disable the whole feature without reinstalling.
+//   4. A preference switch (HoldPressLandscapeEnabled in the holdlaunch
+//      domain, default ON) can disable the whole feature without reinstalling.
 //
 // How it works:
 //   * Find the class that DECLARES sc_handleFullscreenTap: (the top tap-to-
@@ -71,15 +74,29 @@ static void axs_lpl_log(NSString *format, ...) {
     } @catch (NSException *ignored) { }
 }
 
-// Observation: the module is armed only when the preference enables it.
+// lpress2: the switch lives in OUR preference domain, right below the
+// "反转长按动作" row in ScreenCore's settings panel. Read that first; keep
+// the old ScreenCore-domain key as a compatibility fallback.
 static BOOL axs_lpl_enabled(void) {
     @try {
-        NSDictionary *pref = [NSDictionary dictionaryWithContentsOfFile:
+        NSArray *paths = @[
+            @"/var/mobile/Library/Preferences/com.axs.holdlaunch.plist",
+            @"/var/jb/var/mobile/Library/Preferences/com.axs.holdlaunch.plist",
+        ];
+        for (NSString *path in paths) {
+            NSDictionary *pref = [NSDictionary dictionaryWithContentsOfFile:path];
+            id v = [pref objectForKey:@"HoldPressLandscapeEnabled"];
+            if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+        }
+        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.axs.holdlaunch"];
+        id d = [defaults objectForKey:@"HoldPressLandscapeEnabled"];
+        if ([d isKindOfClass:[NSNumber class]]) return [d boolValue];
+        // legacy key from the first lpress build (ScreenCore domain)
+        NSDictionary *their = [NSDictionary dictionaryWithContentsOfFile:
             @"/var/mobile/Library/Preferences/com.susudear.screencoreprefs.plist"];
-        id v = [pref objectForKey:@"splitLongPressLandscapeEnabled"];
-        if (v == nil) return YES;                    // default ON
-        if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
-        return YES;
+        id old = [their objectForKey:@"splitLongPressLandscapeEnabled"];
+        if ([old isKindOfClass:[NSNumber class]]) return [old boolValue];
+        return YES;                                  // default ON
     } @catch (NSException *ignored) {
         return YES;
     }
@@ -154,6 +171,20 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         }
         UIView *view = gesture.view;
         axs_lpl_log(@"LONG press began on %s", axs_lpl_className(view));
+
+        // Only react when the press starts in the TOP gesture strip of the
+        // floating window. The strip is roughly the top 22pt (same area that
+        // owns tap-to-fullscreen); allow a little slack so a slightly low
+        // press still works, but ignore long-presses in the app content area
+        // (scrolling a webpage / dragging a video must not rotate the window).
+        CGPoint loc = [gesture locationInView:view];
+        CGFloat topSlack = MAX(60.0, view.bounds.size.height * 0.30);
+        if (loc.y > topSlack) {
+            axs_lpl_log(@"LONG press ignored: y=%.1f > %.1f (not top strip)",
+                        loc.y, topSlack);
+            return;
+        }
+        axs_lpl_log(@"LONG press in top strip y=%.1f", loc.y);
 
         // Mark the suppression window so the companion tap-to-fullscreen does
         // not fire for this same physical gesture.
@@ -259,6 +290,39 @@ static void axs_lpl_attachLongPress(UIView *view) {
     }
 }
 
+// --- lpress2: proactively attach as soon as a floating window appears -------
+// lpress1 only attached inside sc_handleFullscreenTap:, i.e. after the user had
+// already tapped the top strip (and that tap went fullscreen). The recognizer
+// was attached too late to ever see a long press. Poll the window hierarchy so
+// every SCFloatingContainerView gets the recognizer the moment it appears.
+static void axs_lpl_scanAndAttach(void);
+
+static void axs_lpl_attachIntoView(UIView *view, int depth) {
+    if (view == nil || depth > 12) return;
+    @try {
+        const char *cn = axs_lpl_className(view);
+        if (cn != NULL && strstr(cn, "SCFloatingContainerView") != NULL) {
+            axs_lpl_attachLongPress(view);
+            return;
+        }
+        for (UIView *sub in view.subviews) {
+            axs_lpl_attachIntoView(sub, depth + 1);
+        }
+    } @catch (NSException *ignored) { }
+}
+
+static void axs_lpl_scanAndAttach(void) {
+    @try {
+        if (!axs_lpl_enabled()) return;              // switch off -> do nothing
+        UIApplication *app = [UIApplication sharedApplication];
+        for (UIWindow *win in app.windows) {
+            axs_lpl_attachIntoView(win, 0);
+        }
+    } @catch (NSException *e) {
+        axs_lpl_log(@"scan exception %@: %@", [e name], [e reason]);
+    }
+}
+
 // --- hook the top tap-to-fullscreen handler ---------------------------------
 static IMP axs_lpl_orig_fullscreenTap = NULL;
 
@@ -310,11 +374,23 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress1)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress2)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
+        // Poll the hierarchy so a newly created floating window gets the long
+        // press recognizer immediately - not after a top tap has fired.
+        static dispatch_source_t scanTimer;
+        scanTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                           dispatch_get_main_queue());
+        dispatch_source_set_timer(scanTimer,
+            dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+            (uint64_t)(0.5 * NSEC_PER_SEC), (uint64_t)(0.1 * NSEC_PER_SEC));
+        dispatch_source_set_event_handler(scanTimer, ^{
+            axs_lpl_scanAndAttach();
+        });
+        dispatch_resume(scanTimer);
     }
 }
