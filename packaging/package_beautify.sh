@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress5"
+VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress6"
 BASE_DEB="base/com.susudear.screencore_2.0.5+holdpress.1.deb"
 OUT="out"
 PKG="$OUT/pkg"
@@ -114,7 +114,7 @@ check "dylib has no sc_sessionDidBeginHosting selector" sh -c "test \$(strings -
 # "no sc_closeSession selector" assertion is intentionally replaced.
 check "plist has long-press landscape switch" sh -c "plutil -p '$BUNDLE/SplitSettings.plist' | grep -q 'HoldPressLandscapeEnabled'"
 check "dylib has long-press landscape switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'HoldPressLandscapeEnabled'"
-check "dylib has lpress5 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress5'"
+check "dylib has lpress6 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress6'"
 check "dylib has dismiss module load log (beautify.224)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'DME module loaded in SpringBoard'"
 check "dylib has dismiss log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-dismiss-effect.log'"
 check "dylib has dismiss switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'splitBeautifyDismissAnimEnabled'"
@@ -141,11 +141,12 @@ check "dylib has Metal commandBuffer selector" sh -c "strings -a '$DYLIB_DIR/Axs
 # + class_getInstanceMethod in axs_ring_probeNativeChainOnce), never hooked. Assert the
 # native-chain probe log is compiled in instead of forbidding the selector string.
 check "dylib has native chain probe log (beautify.95)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring native chain probe'"
-# lpress5: sc_sessionForContainerView: is now used read-only (query the session
-# for the long-pressed container, never hooked). Old reverse "no selector"
-# assertion is replaced with a positive existence check.
-check "dylib has sc_sessionForContainerView selector (lpress5 content rotation)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_sessionForContainerView:'"
-check "dylib has sc_updateInterfaceOrientation driver selector (lpress5)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_updateInterfaceOrientation:forSession:context:'"
+# lpress6: content landscape goes through ScreenCore's NATIVE landscape
+# allow-list (splitLandscapeApplications) + close/wait/reopen chain. The
+# lpress5 driver-bridge selectors are no longer referenced by the module.
+check "dylib has splitLandscapeApplications key (lpress6 native landscape)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'splitLandscapeApplications'"
+check "dylib has scene-close wait selector (lpress6)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_waitForPendingSceneCloseForBundleIdentifier:completion:'"
+check "dylib has native close selector (lpress6)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_closeSession:animated:'"
 check "dylib has ring log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-ring.log'"
 check "dylib has zero-session-hook startup log" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring hooks ring=0 sessionHooks=0 layout='"
 check "dylib has scan attach log" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring attach: scan container=%p'"

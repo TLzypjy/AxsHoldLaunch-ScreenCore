@@ -1,3 +1,23 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress6 变更（内容真横屏：原生横屏名单 + 关闭重开）：
+- 现象：lpress5 日志显示 ROTATE mgr/driver/session 都拿到，但 ctx=(nil)——
+  driver 的 contexts 字典里查不到 session 对应的 context，走了 session fallback
+  （只改 ivar），内容仍然竖屏。反汇编确认 driver 的
+  sc_updateInterfaceOrientation:forSession:context: 第一步就要求 [context scene] 非空。
+- 结论：context 只在 sc_hostScene:forSession:manager:context: 等内部流程中建立，
+  外部反射拿不到；内容方向由 scene 创建时的方向决定（manualLandscapeColdStart）。
+- 新方案（走 ScreenCore 原生路径，仅 AxsLongPressLandscape.xm）：
+  1) 长按 toggle 的真值改为原生 splitLandscapeApplications 名单（com.susudear.screencoreprefs）：
+     bundle 在名单里=内容横屏。横屏=把当前浮窗 app 的 bundle id 加入名单；
+     竖屏=移出名单。经 cfprefsd 写入并发 /saved Darwin 通知（与其设置页行为一致）。
+  2) 关闭当前 session（sc_closeSession:animated: NO）→ 用原生
+     sc_waitForPendingSceneCloseForBundleIdentifier:completion: 等场景真正关闭
+     → 按名单重新打开（sc_openSplitForBundleIdentifier:presentationSourceRect:，
+     失败降级单参版，重试 3 次，间隔 0.6s）。重开的浮窗内容即横屏。
+  3) 取不到 bundle id 时降级为旧的 sc_applyContentOrientation:（只拉宽）。
+  4) 日志标记 lpress6，新增 REOPEN/ROTATE list 诊断行。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+- 说明：横屏期间该 app 会保留在原生"横屏应用名单"里（设置页可见），切回竖屏时移除。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress5 变更（内容真正横屏 + 长按 toggle 竖屏/横屏）：
 - 用户诉求：长按顶部 → 当前浮窗切换为横屏且"内容也横屏显示"；再次长按 → 切回竖屏。
 - 二进制分析结论（关键）：

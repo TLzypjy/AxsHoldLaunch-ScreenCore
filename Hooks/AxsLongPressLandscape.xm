@@ -147,17 +147,7 @@ static const char *axs_lpl_className(id obj) {
     @catch (NSException *ignored) { return "(?)"; }
 }
 
-// --- lpress5: runtime bridge to ScreenCore's REAL content-rotation API ------
-// sc_applyContentOrientation: only resizes the container frame. The app content
-// itself is rotated by SCSystemSceneDriver's
-// sc_updateInterfaceOrientation:forSession:context: (confirmed by binary
-// analysis: it mutates the scene's interface orientation and re-attaches the
-// content host view). Everything below is discovered at runtime and guarded,
-// so a missing/changed selector degrades to "container only" instead of
-// crashing SpringBoard.
-
-// Find a live singleton that can answer `sel`. Known ScreenCore classes first,
-// then a guarded broad scan (same proven pattern as the AMAP reattach code).
+// Find a live singleton that can answer `sel` (proven AMAP-reattach pattern).
 static id axs_lpl_sharedForSelector(SEL sel) {
     if (sel == NULL) return nil;
     NSArray *singletonNames = @[@"sc_sharedManager", @"sc_sharedDriver",
@@ -191,78 +181,215 @@ static id axs_lpl_sharedForSelector(SEL sel) {
     return found;
 }
 
-// Verify an object's method takes exactly `types.count` non-self args, each
-// starting with the expected type code (e.g. q = long long, @ = object).
-static BOOL axs_lpl_sig(id obj, SEL sel, NSArray *types) {
-    if (obj == nil || sel == 0) return NO;
-    Method m = class_getInstanceMethod([obj class], sel);
-    if (m == NULL) return NO;
-    if (method_getNumberOfArguments(m) != types.count + 2) return NO;
-    for (NSUInteger i = 0; i < types.count; i++) {
-        char *t = method_copyArgumentType(m, (unsigned)(i + 2));
-        const char *want = [types[i] UTF8String];
-        BOOL ok = (t != NULL && want != NULL && t[0] == want[0]);
-        if (t != NULL) free(t);
-        if (!ok) return NO;
-    }
-    return YES;
+// --- lpress6: NATIVE content-landscape path ---------------------------------
+// lpress5 proved that the driver bridge cannot work: [driver contexts] never
+// holds a context for our session (log: "ROTATE ctx=(nil)"), and the session
+// setter alone only mutates an ivar. Binary analysis of the arm64 slice shows
+// the real mechanism ScreenCore uses for landscape app content:
+//   * splitLandscapeApplications (com.susudear.screencoreprefs, NSArray) is
+//     the app allow-list; members get landscape CONTENT at scene creation,
+//     with manualLandscapeColdStart handling cold starts.
+//   * manager has sc_closeSession:animated: +
+//     sc_waitForPendingSceneCloseForBundleIdentifier:completion: +
+//     sc_openSplitForBundleIdentifier:presentationSourceRect: — the sanctioned
+//     close -> wait -> reopen chain.
+// So toggling = add/remove the bundle id in the native list, then close and
+// reopen the floating window through ScreenCore's own API. The reopened
+// window gets landscape CONTENT (not just a wider frame) exactly like apps
+// the user picked in the "横屏应用名单" settings row.
+
+// Extract the floating window's bundle id (pattern proven in AxsDismissEffect).
+static NSString *axs_lpl_bundleIdForContainer(UIView *container) {
+    if (container == nil) return nil;
+    @try {
+        id session = nil;
+        @try { session = [container valueForKey:@"session"]; } @catch (NSException *ignored) { }
+        NSMutableArray *cands = [NSMutableArray arrayWithObject:container];
+        if (session != nil) [cands addObject:session];
+        for (id obj in cands) {
+            if (obj == nil) continue;
+            for (NSString *key in @[@"bundleIdentifier", @"bundleID", @"bundleId"]) {
+                NSString *val = nil;
+                @try { val = [obj valueForKey:key]; } @catch (NSException *ignored) { }
+                if ([val isKindOfClass:[NSString class]] && val.length > 0) return val;
+            }
+        }
+    } @catch (NSException *ignored) { }
+    return nil;
 }
 
-// Rotate BOTH the app content and the container. `toLandscape` toggles.
-static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
-    NSInteger orient = toLandscape ? 3 : 1;   // 1=Portrait, 3=LandscapeLeft
-    axs_lpl_log(@"ROTATE target=%ld container=%s", (long)orient, axs_lpl_className(container));
-
-    // 1) Try the driver's real content-rotation path.
-    SEL sSession = NSSelectorFromString(@"sc_sessionForContainerView:");
-    SEL sUpdate  = NSSelectorFromString(@"sc_updateInterfaceOrientation:forSession:context:");
-    id mgr = axs_lpl_sharedForSelector(sSession);
-    id driver = axs_lpl_sharedForSelector(sUpdate);
-    axs_lpl_log(@"ROTATE mgr=%s driver=%s", axs_lpl_className(mgr), axs_lpl_className(driver));
-
-    id session = nil;
-    if (mgr != nil && [mgr respondsToSelector:sSession] &&
-        axs_lpl_sig(mgr, sSession, @[@"@"])) {
-        session = ((id (*)(id, SEL, id))objc_msgSend)(mgr, sSession, container);
-    }
-    axs_lpl_log(@"ROTATE session=%s", axs_lpl_className(session));
-
-    if (driver != nil && session != nil &&
-        [driver respondsToSelector:sUpdate] &&
-        axs_lpl_sig(driver, sUpdate, @[@"q", @"@", @"@"])) {
-        id ctx = nil;
-        SEL sCtx = NSSelectorFromString(@"contexts");
-        if ([driver respondsToSelector:sCtx]) {
-            id ctxs = ((id (*)(id, SEL))objc_msgSend)(driver, sCtx);
-            if ([ctxs isKindOfClass:[NSDictionary class]]) {
-                ctx = [(NSDictionary *)ctxs objectForKey:session];
+// Read ScreenCore's landscape allow-list through cfprefsd (same domain its
+// settings cells write; cross-process safe under roothide).
+static NSMutableArray *axs_lpl_readLandscapeList(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    @try {
+        NSArray *v = CFBridgingRelease(CFPreferencesCopyAppValue(
+            CFSTR("splitLandscapeApplications"),
+            CFSTR("com.susudear.screencoreprefs")));
+        if ([v isKindOfClass:[NSArray class]]) {
+            for (id item in v) {
+                if ([item isKindOfClass:[NSString class]] && item.length > 0) [out addObject:item];
             }
         }
-        axs_lpl_log(@"ROTATE ctx=%s", axs_lpl_className(ctx));
-        if (ctx != nil) {
-            BOOL ok = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
-                driver, sUpdate, orient, session, ctx);
-            axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d", (long)orient, ok ? 1 : 0);
-        } else {
-            // No context available: fall back to the session-level setter.
-            SEL sSess = NSSelectorFromString(@"sc_updateInterfaceOrientation:");
-            if ([session respondsToSelector:sSess] && axs_lpl_sig(session, sSess, @[@"q"])) {
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(session, sSess, orient);
-                axs_lpl_log(@"ROTATE session fallback orient=%ld", (long)orient);
+    } @catch (NSException *ignored) { }
+    return out;
+}
+
+static void axs_lpl_writeLandscapeList(NSArray *list) {
+    @try {
+        CFPreferencesSetAppValue(CFSTR("splitLandscapeApplications"),
+                                 (__bridge CFTypeRef)list,
+                                 CFSTR("com.susudear.screencoreprefs"));
+        CFPreferencesAppSynchronize(CFSTR("com.susudear.screencoreprefs"));
+        // Same Darwin ping ScreenCore's own specifier cells post on save.
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFSTR("com.susudear.screencoreprefs/saved"), NULL, NULL, true);
+    } @catch (NSException *ignored) { }
+}
+
+// Is any SCFloatingContainerView already on screen?
+static BOOL axs_lpl_containerVisible(void) {
+    @try {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+                for (UIView *sub in win.subviews) {   // shallow scan is enough
+                    if (strstr(axs_lpl_className(sub), "SCFloatingContainerView")) return YES;
+                    for (UIView *s2 in sub.subviews) {
+                        if (strstr(axs_lpl_className(s2), "SCFloatingContainerView")) return YES;
+                    }
+                }
+            }
+        }
+    } @catch (NSException *ignored) { }
+    return NO;
+}
+
+// Retry the native reopen (same shape as the AMAP reattach chain).
+static void axs_lpl_reopen(NSString *bid, CGRect rect, int attempt) {
+    if (bid.length == 0 || attempt > 3) {
+        axs_lpl_log(@"REOPEN give up after %d attempts (bid=%@)", attempt - 1, bid);
+        return;
+    }
+    if (axs_lpl_containerVisible()) {
+        axs_lpl_log(@"REOPEN visible, done");
+        return;
+    }
+    SEL sel = nil;
+    if (attempt == 1) sel = NSSelectorFromString(@"sc_openSplitForBundleIdentifier:presentationSourceRect:");
+    else              sel = NSSelectorFromString(@"sc_openSplitForBundleIdentifier:");
+    id recv = axs_lpl_sharedForSelector(sel);
+    BOOL called = NO;
+    if (recv != nil && [recv respondsToSelector:sel]) {
+        Method m = class_getInstanceMethod([recv class], sel);
+        unsigned int want = (attempt == 1) ? 4 : 3;   // +self+_cmd
+        char *t2 = m ? method_copyArgumentType(m, 2) : NULL;
+        BOOL objArg = (t2 != NULL && t2[0] == '@');
+        if (t2) free(t2);
+        if (m != NULL && method_getNumberOfArguments(m) == want && objArg) {
+            if (attempt == 1) {
+                char *t3 = method_copyArgumentType(m, 3);
+                BOOL rectArg = (t3 != NULL && t3[0] == '{');
+                if (t3) free(t3);
+                if (rectArg) {
+                    ((void (*)(id, SEL, id, CGRect))objc_msgSend)(recv, sel, bid, rect);
+                    called = YES;
+                }
             } else {
-                axs_lpl_log(@"ROTATE no context + no session setter -> container only");
+                ((void (*)(id, SEL, id))objc_msgSend)(recv, sel, bid);
+                called = YES;
             }
         }
-    } else {
-        axs_lpl_log(@"ROTATE driver path unavailable -> container only");
+    }
+    axs_lpl_log(@"REOPEN attempt %d called=%d", attempt, called ? 1 : 0);
+    if (called) {
+        NSString *copy = [bid copy];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            axs_lpl_reopen(copy, rect, attempt + 1);
+        });
+    }
+}
+
+// Toggle the floating window between landscape CONTENT and portrait content.
+static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
+    NSInteger orient = toLandscape ? 3 : 1;   // only used by the fallback path
+    NSString *bid = axs_lpl_bundleIdForContainer(container);
+    axs_lpl_log(@"ROTATE target=%ld bid=%@", (long)orient, bid);
+
+    if (bid.length == 0) {
+        // No bundle id: degrade to the old container-only widen so the
+        // feature still does something visible.
+        SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
+        if ([container respondsToSelector:sApply]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+            axs_lpl_log(@"ROTATE fallback container-only orient=%ld", (long)orient);
+        }
+        return;
     }
 
-    // 2) Container frame: single call on the owning container (proven safe).
-    SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
-    if ([container respondsToSelector:sApply] && axs_lpl_sig(container, sApply, @[@"q"])) {
-        ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
-        axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
+    // 1) Native allow-list update.
+    NSMutableArray *list = axs_lpl_readLandscapeList();
+    BOOL wasInList = [list containsObject:bid];
+    BOOL nowInList = toLandscape;
+    if (nowInList && !wasInList) [list addObject:bid];
+    if (!nowInList) [list removeObject:bid];
+    axs_lpl_log(@"ROTATE list was=%d now=%d count=%lu", wasInList ? 1 : 0,
+                nowInList ? 1 : 0, (unsigned long)list.count);
+    if (wasInList != nowInList) axs_lpl_writeLandscapeList(list);
+
+    // 2) Close the current session, then reopen through ScreenCore's own API.
+    CGRect frame = [(UIView *)container frame];
+    id session = nil;
+    @try { session = [(UIView *)container valueForKey:@"session"]; } @catch (NSException *ignored) { }
+    SEL sClose = NSSelectorFromString(@"sc_closeSession:animated:");
+    id mgr = axs_lpl_sharedForSelector(sClose);
+    axs_lpl_log(@"ROTATE mgr=%s session=%s", axs_lpl_className(mgr), axs_lpl_className(session));
+    BOOL closed = NO;
+    if (mgr != nil && session != nil && [mgr respondsToSelector:sClose]) {
+        Method m = class_getInstanceMethod([mgr class], sClose);
+        char *t2 = m ? method_copyArgumentType(m, 2) : NULL;
+        char *t3 = m ? method_copyArgumentType(m, 3) : NULL;
+        BOOL ok = (m != NULL && method_getNumberOfArguments(m) == 4 &&
+                   t2 && t2[0] == '@' && t3 && t3[0] == 'B');
+        if (t2) free(t2);
+        if (t3) free(t3);
+        if (ok) {
+            ((void (*)(id, SEL, id, BOOL))objc_msgSend)(mgr, sClose, session, NO);
+            closed = YES;
+            axs_lpl_log(@"ROTATE closeSession animated=NO called");
+        }
     }
+    if (!closed) axs_lpl_log(@"ROTATE close path unavailable (window stays; list still updated)");
+
+    // 3) Reopen: prefer ScreenCore's own "wait for scene close" completion.
+    __block BOOL reopened = NO;
+    SEL sWait = NSSelectorFromString(@"sc_waitForPendingSceneCloseForBundleIdentifier:completion:");
+    if (closed && mgr != nil && [mgr respondsToSelector:sWait]) {
+        Method m = class_getInstanceMethod([mgr class], sWait);
+        char *t2 = m ? method_copyArgumentType(m, 2) : NULL;
+        char *t3 = m ? method_copyArgumentType(m, 3) : NULL;
+        BOOL ok = (m != NULL && method_getNumberOfArguments(m) == 4 &&
+                   t2 && t2[0] == '@' && t3 && t3[0] == '@');
+        if (t2) free(t2);
+        if (t3) free(t3);
+        if (ok) {
+            NSString *copy = [bid copy];
+            ((void (*)(id, SEL, id, void (^)(void)))objc_msgSend)(mgr, sWait, copy, ^{
+                reopened = YES;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    axs_lpl_log(@"ROTATE scene close wait fired -> reopen");
+                    axs_lpl_reopen(copy, frame, 1);
+                });
+            });
+        }
+    }
+    // Safety net in case the completion never fires (or was unavailable).
+    NSString *copy = [bid copy];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!reopened) axs_lpl_reopen(copy, frame, 1);
+    });
 }
 
 // --- gesture target ---------------------------------------------------------
@@ -343,18 +470,26 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         axs_lpl_log(@"LONG press: container=%s frame=%@",
                     axs_lpl_className(container), NSStringFromCGRect(container.frame));
 
-        // lpress5: TOGGLE portrait <-> landscape on each long press.
-        // Per-container state is stored via associated object so multiple
-        // floating windows keep independent orientations.
+        // lpress6: TOGGLE portrait <-> landscape. The source of truth is the
+        // native splitLandscapeApplications list: if the window's bundle is in
+        // the list its content is landscape, so the next long press goes
+        // portrait (remove + reopen); otherwise landscape (add + reopen).
+        // If no bundle id can be found, fall back to a per-container
+        // associated-state toggle with the old container-only rotate.
         static char axs_lpl_isLandscapeKey;
-        NSNumber *stateObj = objc_getAssociatedObject(container, &axs_lpl_isLandscapeKey);
-        BOOL wasLandscape = [stateObj respondsToSelector:@selector(boolValue)] ? [stateObj boolValue] : NO;
-        BOOL toLandscape = !wasLandscape;
+        NSString *bid = axs_lpl_bundleIdForContainer(container);
+        BOOL toLandscape;
+        if (bid.length > 0) {
+            toLandscape = ![axs_lpl_readLandscapeList() containsObject:bid];
+        } else {
+            NSNumber *stateObj = objc_getAssociatedObject(container, &axs_lpl_isLandscapeKey);
+            BOOL wasLandscape = [stateObj respondsToSelector:@selector(boolValue)] ? [stateObj boolValue] : NO;
+            toLandscape = !wasLandscape;
+        }
         objc_setAssociatedObject(container, &axs_lpl_isLandscapeKey,
                                  @(toLandscape), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        axs_lpl_log(@"LONG press toggle %s -> %s",
-                    wasLandscape ? "landscape" : "portrait",
-                    toLandscape ? "landscape" : "portrait");
+        axs_lpl_log(@"LONG press toggle -> %@ (bid=%@)",
+                    toLandscape ? @"landscape" : @"portrait", bid);
         axs_lpl_rotateContainer(container, toLandscape);
     } @catch (NSException *e) {
         axs_lpl_log(@"LONG press exception %@: %@", [e name], [e reason]);
@@ -478,7 +613,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress5)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress6)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
