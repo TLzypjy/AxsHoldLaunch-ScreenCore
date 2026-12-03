@@ -335,6 +335,56 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
     return nil;
 }
 
+// --- lpress9: anti-flash cover ----------------------------------------------
+// User report (lpress8 device test): content rotation WORKS in place, but for
+// an instant half of the window flashes white. Cause: the driver update swaps
+// the scene content host while the container still has the old frame (or vice
+// versa), so one half is briefly exposed. Mask it: snapshot the container's
+// current pixels, lay the snapshot ON TOP, do the rotation underneath, then
+// fade the snapshot away. The swap frame is never visible.
+static void axs_lpl_addSnapshotCover(UIView *container) {
+    @try {
+        if (container.window == nil || container.bounds.size.width < 1 ||
+            container.bounds.size.height < 1) return;
+        UIGraphicsImageRendererFormat *fmt = [[UIGraphicsImageRendererFormat alloc] init];
+        fmt.scale = [UIScreen mainScreen].scale;
+        if (fmt.scale < 1.0) fmt.scale = 2.0;
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc]
+            initWithSize:container.bounds.size format:fmt];
+        UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            [container.layer renderInContext:c.CGContext];
+        }];
+        if (img == nil || img.size.width < 1) {
+            axs_lpl_log(@"COVER snapshot empty, skipping cover");
+            return;
+        }
+        UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+        iv.frame = container.bounds;
+        iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        iv.userInteractionEnabled = NO;   // touches must pass through
+        iv.tag = 918273;
+        iv.alpha = 1.0;
+        [container addSubview:iv];
+        [container bringSubviewToFront:iv];
+        axs_lpl_log(@"COVER snapshot %f x %f added", img.size.width, img.size.height);
+    } @catch (NSException *e) {
+        axs_lpl_log(@"COVER exception %@: %@", [e name], [e reason]);
+    }
+}
+
+static void axs_lpl_fadeOutCover(UIView *container) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        @try {
+            UIView *cv = [container viewWithTag:918273];
+            if (cv == nil) return;
+            [UIView animateWithDuration:0.25 animations:^{ cv.alpha = 0.0; }
+                             completion:^(BOOL finished){ [cv removeFromSuperview]; }];
+            axs_lpl_log(@"COVER faded out");
+        } @catch (NSException *ignored) { }
+    });
+}
+
 // Toggle the floating window in place: rotate the app CONTENT through the
 // driver when the context is findable, then widen the container. Never
 // closes/reopens anything.
@@ -354,13 +404,15 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     axs_lpl_log(@"ROTATE mgr=%s session=%s",
                 axs_lpl_className(mgr), axs_lpl_className(session));
 
-    BOOL rotated = NO;
+    BOOL canRotate = NO;
+    id driver = nil;
+    id ctx = nil;
     if (session != nil) {
-        id driver = axs_lpl_sharedForSelector(sUpdate);
+        driver = axs_lpl_sharedForSelector(sUpdate);
         axs_lpl_log(@"ROTATE driver=%s", axs_lpl_className(driver));
         if (driver != nil && [driver respondsToSelector:sUpdate] &&
             axs_lpl_sig(driver, sUpdate, @[@"q", @"@", @"@"])) {
-            id ctx = axs_lpl_huntContext(driver, session, container);
+            ctx = axs_lpl_huntContext(driver, session, container);
             axs_lpl_log(@"CTX resolved=%s", axs_lpl_className(ctx));
             if (ctx != nil) {
                 id scene = nil;
@@ -369,26 +421,41 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
                     scene = ((id (*)(id, SEL))objc_msgSend)(ctx, sScene);
                 }
                 axs_lpl_log(@"CTX scene=%s", axs_lpl_className(scene));
-                if (scene != nil) {
-                    rotated = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
-                        driver, sUpdate, orient, session, ctx);
-                    axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d",
-                                (long)orient, rotated ? 1 : 0);
-                } else {
-                    axs_lpl_log(@"ROTATE skip: context has no live scene");
-                }
+                canRotate = (scene != nil);
+                if (!canRotate) axs_lpl_log(@"ROTATE skip: context has no live scene");
             }
         }
     } else {
         axs_lpl_log(@"ROTATE: no session from manager");
     }
 
-    // 2) Container widen: single call on the owning container (proven safe).
+    // 2) lpress9: cover the window with a snapshot BEFORE touching anything.
+    //    The white half-flash came from the frame reshape and the content-host
+    //    swap not landing in the same instant; the cover hides both.
+    UIView *cView = (UIView *)container;
+    axs_lpl_addSnapshotCover(cView);
+
+    // 3) Container frame reshape FIRST: when the content host swaps below,
+    //    the window is already the right shape (previously the reshape ran
+    //    after the swap, leaving one half exposed -> white flash).
     SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
     if ([container respondsToSelector:sApply]) {
         ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
         axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
     }
+
+    // 4) Content rotation under the cover.
+    BOOL rotated = NO;
+    if (canRotate) {
+        rotated = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
+            driver, sUpdate, orient, session, ctx);
+        axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d",
+                    (long)orient, rotated ? 1 : 0);
+    }
+
+    // 5) Reveal: fade the snapshot cover away once the swap has settled.
+    axs_lpl_fadeOutCover(cView);
+
     if (!rotated) {
         axs_lpl_log(@"ROTATE content rotation unavailable this round -> container widened only");
     }
@@ -618,7 +685,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress9)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

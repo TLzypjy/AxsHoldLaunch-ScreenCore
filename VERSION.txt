@@ -1,3 +1,14 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress9 变更（修切换瞬间半边白闪）：
+- lpress8 真机确认：原地内容旋转完全打通（CTX direct session key hit / scene=FBScene / 双向 ok=1）。
+- 遗留：切换瞬间浮窗半边白一下——容器改形与内容宿主交换不同步，短暂裸露。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 切换前对容器做 layer 快照盖在最上层（tag=918273，不拦截触摸），全程遮住交换帧；
+     0.45s 后 0.25s 淡出并移除。
+  2) 顺序调整：先容器 sc_applyContentOrientation: 改形，再 driver 内容旋转
+     （原顺序是先转内容后改形，裸露窗口更大）。
+  3) 搜索/旋转逻辑不变；日志新增 COVER 行；标记 lpress9。
+- 未动：开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8 变更（修复 context 搜捕：contexts 是 NSMapTable 不是 NSDictionary）：
 - lpress7 真机日志一锤定音：`CTX hunt: contexts not a dict (NSConcreteMapTable)` ——
   driver 的 contexts 容器是 NSMapTable，lpress7 用 isKindOfClass:NSDictionary 判断
