@@ -1,3 +1,15 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress10 变更（修遮罩白屏：改用渲染服务级快照）：
+- lpress9 真机日志+用户反馈：遮罩本身变成了整块白屏（比原来的半边闪更糟）——
+  layer renderInContext 截不到远程托管的 FBScene 内容（渲染服务持有，进程内渲染出白底），
+  且有一次截图耗时约 1s 拖慢切换。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 快照改用 [container snapshotViewAfterScreenUpdates:NO]（render server 复制当前像素，
+     能截到托管内容）；返回 nil 则直接不加遮罩（最差退回 lpress8 半边闪，绝不白屏）。
+  2) 遮罩时长 0.45s→0.4s，淡出 0.25s→0.2s。
+  3) 日志标记 lpress10，COVER 行改为 render-server snapshot。
+- 未动：旋转链路（ctx/driver/顺序）、开关/plist、粒子、spring、高德接力、控制中心收起、
+  perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress9 变更（修切换瞬间半边白闪）：
 - lpress8 真机确认：原地内容旋转完全打通（CTX direct session key hit / scene=FBScene / 双向 ok=1）。
 - 遗留：切换瞬间浮窗半边白一下——容器改形与内容宿主交换不同步，短暂裸露。

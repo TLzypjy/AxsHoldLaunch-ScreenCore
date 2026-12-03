@@ -335,50 +335,48 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
     return nil;
 }
 
-// --- lpress9: anti-flash cover ----------------------------------------------
-// User report (lpress8 device test): content rotation WORKS in place, but for
-// an instant half of the window flashes white. Cause: the driver update swaps
-// the scene content host while the container still has the old frame (or vice
-// versa), so one half is briefly exposed. Mask it: snapshot the container's
-// current pixels, lay the snapshot ON TOP, do the rotation underneath, then
-// fade the snapshot away. The swap frame is never visible.
+// --- lpress9/10: anti-flash cover --------------------------------------------
+// lpress8 device test: in-place content rotation WORKS, but for an instant
+// half of the window flashes white (frame reshape and content-host swap land
+// in different instants). Mask it with a snapshot laid ON TOP.
+//
+// lpress9 lesson (device log + user report "白屏更严重了"): layer
+// renderInContext CANNOT capture the hosted FBScene content -- it is a remote
+// layer tree owned by the render server, so the in-process render came back
+// (near-)blank white, covering the WHOLE window for ~0.5s, and once even took
+// ~1s to produce. Fix: use the render-server snapshot
+// (-snapshotViewAfterScreenUpdates:NO), which replicates the real pixels of
+// hosted content. If even that returns nil, skip the cover entirely --
+// worst case is the lpress8 half-flash, never a white sheet.
 static void axs_lpl_addSnapshotCover(UIView *container) {
     @try {
         if (container.window == nil || container.bounds.size.width < 1 ||
             container.bounds.size.height < 1) return;
-        UIGraphicsImageRendererFormat *fmt = [[UIGraphicsImageRendererFormat alloc] init];
-        fmt.scale = [UIScreen mainScreen].scale;
-        if (fmt.scale < 1.0) fmt.scale = 2.0;
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc]
-            initWithSize:container.bounds.size format:fmt];
-        UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
-            [container.layer renderInContext:c.CGContext];
-        }];
-        if (img == nil || img.size.width < 1) {
-            axs_lpl_log(@"COVER snapshot empty, skipping cover");
+        UIView *snap = [container snapshotViewAfterScreenUpdates:NO];
+        if (snap == nil) {
+            axs_lpl_log(@"COVER snapshotView unavailable, skipping cover");
             return;
         }
-        UIImageView *iv = [[UIImageView alloc] initWithImage:img];
-        iv.frame = container.bounds;
-        iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        iv.userInteractionEnabled = NO;   // touches must pass through
-        iv.tag = 918273;
-        iv.alpha = 1.0;
-        [container addSubview:iv];
-        [container bringSubviewToFront:iv];
-        axs_lpl_log(@"COVER snapshot %f x %f added", img.size.width, img.size.height);
+        snap.frame = container.bounds;
+        snap.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        snap.userInteractionEnabled = NO;   // touches must pass through
+        snap.tag = 918273;
+        [container addSubview:snap];
+        [container bringSubviewToFront:snap];
+        axs_lpl_log(@"COVER render-server snapshot added (%f x %f)",
+                    container.bounds.size.width, container.bounds.size.height);
     } @catch (NSException *e) {
         axs_lpl_log(@"COVER exception %@: %@", [e name], [e reason]);
     }
 }
 
 static void axs_lpl_fadeOutCover(UIView *container) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
             UIView *cv = [container viewWithTag:918273];
             if (cv == nil) return;
-            [UIView animateWithDuration:0.25 animations:^{ cv.alpha = 0.0; }
+            [UIView animateWithDuration:0.2 animations:^{ cv.alpha = 0.0; }
                              completion:^(BOOL finished){ [cv removeFromSuperview]; }];
             axs_lpl_log(@"COVER faded out");
         } @catch (NSException *ignored) { }
@@ -685,7 +683,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress9)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress10)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
