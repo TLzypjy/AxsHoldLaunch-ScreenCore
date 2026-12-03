@@ -1,3 +1,14 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress3 变更（修全屏误触 + 内容横屏诊断）：
+- 现象：lpress2 长按后容器变宽成功，但①紧跟着又变全屏；②内容仍是竖排（左黑右白）。
+- 根因①：吞 tap 的时间戳打在长按 BEGAN，只有 0.35s 窗口；松手 tap 在 0.7s 后发生，窗口已过期，全屏照常触发。
+- 根因②：旧代码调到 sc_applyContentOrientation: 就 break，从不调 setContentOrientation:；
+  前者只调整容器 frame，内容方向由 scene 的 contentOrientation 决定。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 吞 tap 时间戳改在手势 Ended/Cancelled 时打（与全屏 tap 同一时刻），窗口 0.8s。
+  2) 两条方向 setter 都调用：setContentOrientation: + sc_applyContentOrientation:，
+     范围扩到 container / nextResponder / subviews / subview responder，逐个记日志（诊断哪条真正旋转内容）。
+- 未动：开关、plist、粒子、spring、高德、控制中心、perfearly/colorplus、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress2 变更（长按顶部横屏修复 + 设置开关）：
 - 现象：lpress1 真机日志只有 attach，没有 LONG press 触发；
   原因是识别器只在 sc_handleFullscreenTap: 被调用时才挂，而那一下本身已全屏，

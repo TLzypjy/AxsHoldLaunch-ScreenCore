@@ -152,7 +152,13 @@ static const char *axs_lpl_className(id obj) {
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
 @end
 
-static CFAbsoluteTime axs_lpl_lastFireAt = 0;   // suppress the tap after a long press
+// lpress3: a long press is only "done" when the finger lifts (Ended) or is
+// cancelled. ScreenCore's tap-to-fullscreen fires on that same lift, so the
+// suppression window must be stamped at END, not at BEGAN. 0.35s from began
+// had already expired by the time the finger lifted -> the tap went through
+// and the window went fullscreen right after rotating.
+static CFAbsoluteTime axs_lpl_lastFireAt = 0;   // stamp at gesture END
+static BOOL axs_lpl_didRotate = NO;             // this touch was consumed by us
 
 @implementation AXSLPLongPressTarget
 
@@ -164,6 +170,17 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
 
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
     @try {
+        // lpress3: stamp suppression the moment the finger lifts / cancels,
+        // covering the tap that ScreenCore derives from the same touch.
+        if (gesture.state == UIGestureRecognizerStateEnded ||
+            gesture.state == UIGestureRecognizerStateCancelled) {
+            if (axs_lpl_didRotate) {
+                axs_lpl_lastFireAt = CACurrentMediaTime();
+                axs_lpl_log(@"LONG press ended -> suppress following tap (0.8s)");
+                axs_lpl_didRotate = NO;
+            }
+            return;
+        }
         if (gesture.state != UIGestureRecognizerStateBegan) return;
         if (!axs_lpl_enabled()) {
             axs_lpl_log(@"LONG press ignored (switch off)");
@@ -186,9 +203,9 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         }
         axs_lpl_log(@"LONG press in top strip y=%.1f", loc.y);
 
-        // Mark the suppression window so the companion tap-to-fullscreen does
-        // not fire for this same physical gesture.
-        axs_lpl_lastFireAt = CACurrentMediaTime();
+        // Mark that THIS touch was consumed; suppression is stamped at Ended.
+        axs_lpl_didRotate = YES;
+        axs_lpl_lastFireAt = 0;
 
         // Walk up to the floating container view.
         UIView *container = nil;
@@ -208,55 +225,59 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
         axs_lpl_log(@"LONG press: container=%s frame=%@",
                     axs_lpl_className(container), NSStringFromCGRect(container.frame));
 
-        // Reflectively call ScreenCore's own content-orientation setter.
-        // UIInterfaceOrientationLandscapeLeft = 3, LandscapeRight = 4.
-        // Try a small, ordered candidate list; stop at the first that responds.
+        // lpress3: call BOTH orientation paths. sc_applyContentOrientation:
+        // resizes the container (proven) but does not rotate the app content;
+        // setContentOrientation: is the scene's own content-direction setter.
+        // Probe the container, its responder chain, and its subviews (the
+        // scene content host), and log every candidate for diagnosis.
+        NSMutableArray *targets = [NSMutableArray array];
+        if (container != nil) [targets addObject:container];
+        id resp = container.nextResponder;
+        if (resp != nil) [targets addObject:resp];
+        for (UIView *sub in container.subviews) {
+            if (sub != nil) [targets addObject:sub];
+            id sr = sub.nextResponder;
+            if (sr != nil) [targets addObject:sr];
+        }
         NSArray *selectors = @[
-            @"sc_applyContentOrientation:",       // v24@0:8q16 (confirmed in binary)
-            @"setContentOrientation:",            // property setter (confirmed)
+            @"setContentOrientation:",            // scene content direction (try first)
+            @"sc_applyContentOrientation:",       // container resize (confirmed v24@0:8q16)
         ];
-        NSInteger landscapeValues[] = { 3, 4 };   // prefer LandscapeLeft
+        NSInteger landscapeValue = 3;              // UIInterfaceOrientationLandscapeLeft
+        NSInteger portraitValue = 1;               // UIInterfaceOrientationPortrait
         BOOL applied = NO;
         for (NSString *name in selectors) {
             SEL sel = NSSelectorFromString(name);
             if (sel == 0) continue;
-            // Try on the container itself and on its nextResponder chain.
-            id targets[3] = { container, container.nextResponder, nil };
-            for (int ti = 0; ti < 2 && !applied; ti++) {
-                id target = targets[ti];
+            for (id target in targets) {
                 if (target == nil || ![target respondsToSelector:sel]) continue;
                 Method m = class_getInstanceMethod([target class], sel);
                 const char *enc = m ? method_getTypeEncoding(m) : "";
-                // Only call when the single argument is an integer (q/i/l).
-                // Encoding looks like "v24@0:8q16": scan to the ':' (the _cmd
-                // slot) then read the type code that follows its frame offset.
+                // Single integer argument? enc like "v24@0:8q16".
                 BOOL integerArg = NO;
                 if (enc != NULL) {
                     const char *colon = strchr(enc, ':');
                     if (colon != NULL) {
                         const char *a = colon + 1;
-                        while (*a && ((*a >= '0' && *a <= '9'))) a++;  // skip offset digits
-                        while (*a && strchr("rnNoORV", *a)) a++;        // skip qualifiers
+                        while (*a && ((*a >= '0' && *a <= '9'))) a++;
+                        while (*a && strchr("rnNoORV", *a)) a++;
                         integerArg = (*a == 'q' || *a == 'i' || *a == 'l');
                     }
                 }
                 axs_lpl_log(@"LONG press candidate %@ on %s enc=%s intArg=%d",
                             name, axs_lpl_className(target), enc ? enc : "?", integerArg ? 1 : 0);
                 if (!integerArg) continue;
-                for (int vi = 0; vi < 2 && !applied; vi++) {
-                    @try {
-                        ((void (*)(id, SEL, NSInteger))objc_msgSend)(
-                            target, sel, landscapeValues[vi]);
-                        applied = YES;
-                        axs_lpl_log(@"LONG press APPLIED %@ value=%ld on %s",
-                                    name, (long)landscapeValues[vi], axs_lpl_className(target));
-                    } @catch (NSException *e) {
-                        axs_lpl_log(@"LONG press call raised %@: %@",
-                                    [e name], [e reason]);
-                    }
+                @try {
+                    ((void (*)(id, SEL, NSInteger))objc_msgSend)(
+                        target, sel, landscapeValue);
+                    applied = YES;
+                    axs_lpl_log(@"LONG press APPLIED %@ value=%ld on %s",
+                                name, (long)landscapeValue, axs_lpl_className(target));
+                } @catch (NSException *e) {
+                    axs_lpl_log(@"LONG press call raised %@: %@",
+                                [e name], [e reason]);
                 }
             }
-            if (applied) break;
         }
         if (!applied) {
             axs_lpl_log(@"LONG press: no callable orientation setter found (inspection only)");
@@ -340,10 +361,10 @@ static void axs_lpl_handleFullscreenTap(id self, SEL _cmd, id arg) {
         if (axs_lpl_enabled() && [self isKindOfClass:[UIView class]]) {
             axs_lpl_attachLongPress((UIView *)self);
         }
-        // If a long press just fired, swallow this tap so we don't also go
-        // fullscreen. The window is short so a genuine follow-up tap works.
+        // lpress3: suppression is stamped at long-press END (same instant this
+        // tap fires). Use a wider window so a slightly late tap is still eaten.
         if (axs_lpl_lastFireAt > 0 &&
-            CACurrentMediaTime() - axs_lpl_lastFireAt < 0.35) {
+            CACurrentMediaTime() - axs_lpl_lastFireAt < 0.8) {
             axs_lpl_log(@"fullscreen tap swallowed (after long press)");
             axs_lpl_lastFireAt = 0;
             return;
