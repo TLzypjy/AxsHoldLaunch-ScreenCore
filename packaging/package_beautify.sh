@@ -141,7 +141,11 @@ check "dylib has Metal commandBuffer selector" sh -c "strings -a '$DYLIB_DIR/Axs
 # + class_getInstanceMethod in axs_ring_probeNativeChainOnce), never hooked. Assert the
 # native-chain probe log is compiled in instead of forbidding the selector string.
 check "dylib has native chain probe log (beautify.95)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring native chain probe'"
-check "dylib has no sc_sessionForContainerView selector" sh -c "test \$(strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -c 'sc_sessionForContainerView:') -eq 0"
+# lpress5: sc_sessionForContainerView: is now used read-only (query the session
+# for the long-pressed container, never hooked). Old reverse "no selector"
+# assertion is replaced with a positive existence check.
+check "dylib has sc_sessionForContainerView selector (lpress5 content rotation)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_sessionForContainerView:'"
+check "dylib has sc_updateInterfaceOrientation driver selector (lpress5)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'sc_updateInterfaceOrientation:forSession:context:'"
 check "dylib has ring log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-ring.log'"
 check "dylib has zero-session-hook startup log" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring hooks ring=0 sessionHooks=0 layout='"
 check "dylib has scan attach log" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'ring attach: scan container=%p'"
