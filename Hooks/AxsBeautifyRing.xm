@@ -804,10 +804,11 @@ static CGFloat axs_ring_glowBrightnessFactor(void) {
 // perfearly2：彩虹光晕色相量化缓存。
 // 旧路径每帧 [UIColor colorWithHue:] + colorWithAlphaComponent + 取 .CGColor，
 // 光晕 inner/outer 各写一次 fill/shadow = 每帧 3 个 UIColor + 多个 CGColor 分配。
-// 量化为 72 档（5°/档，4s 一圈 → 每档 55ms，60fps 下约每 3 帧才换一档），
+// 量化为 120 档（3°/档，4s 一圈 → 每档 33ms，60fps 下约每 2 帧才换一档），
 // 缓存 UIColor/CGColor，档位未变时返回同一对象，使下游 colorChanged 判定为 NO，
-// 消除重复 CGColor 创建与阴影重栅格化。视觉差异 5° 色相肉眼不可见。
-#define AXS_GLOW_HUE_STEPS 72
+// 消除重复 CGColor 创建与阴影重栅格化。3° 色相肉眼不可见。
+// colorplus1：档位 72 → 120，过渡更顺滑；仍保留缓存/早退，不回到每帧重建。
+#define AXS_GLOW_HUE_STEPS 120
 static NSInteger axs_glowHueStepCached = -1;
 static UIColor *axs_glowHueColorCached = nil;
 static CGColorRef axs_glowHueShadowCG = NULL;
@@ -842,9 +843,10 @@ static UIColor *axs_ring_rainbowHueCached(void) {
 }
 
 static NSArray<UIColor *> *axs_ring_rainbow(void) {
-    // HSB 色相均分闭环：12 段 + 首尾同色（hue 0°=360°），conic 收口无缝
+    // HSB 色相均分闭环：36 段 + 首尾同色（hue 0°=360°），conic 收口无缝
+    // colorplus1：光圈色带 12 → 36 段，渐变静态缓存一次创建、自转仍走 layer 动画
     NSMutableArray<UIColor *> *cs = [NSMutableArray array];
-    const NSUInteger steps = 12;
+    const NSUInteger steps = 36;
     for (NSUInteger i = 0; i <= steps; i++) {
         double hue = (double)i / (double)steps;
         [cs addObject:[UIColor colorWithHue:hue saturation:1.0 brightness:1.0 alpha:1.0]];

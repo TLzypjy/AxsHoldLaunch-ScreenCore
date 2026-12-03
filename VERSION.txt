@@ -1,3 +1,14 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1 变更（增加光圈/光晕颜色档位）：
+- 需求：原光圈 conic 渐变仅 12 段色相、光晕跟随彩虹仅 72 档（5°/档），颜色变化偏少。
+- 改动（仅 AxsBeautifyRing.xm 两个常量，不动 perfearly2 缓存/早退结构）：
+  1) 光圈 conic 渐变 12 → 36 段（10°/段），色带过渡明显更细腻；渐变数组仍静态创建一次，
+     自转仍是 layer 自带 CA 动画，不增加每帧重建。
+  2) 光晕彩虹色相 72 → 120 档（3°/档，4s 一圈约 33ms/档），跳色感更弱；缓存 UIColor/
+     CGColor 与档位早退保留，约每 2 帧换一档，不会回到每帧重建。
+- 风险：换色频率提高使 perfearly2 的部分省开销收益让回一点（120 档约每 2 帧写一次 layer），
+  多浮窗 + 彩虹/光晕同时开时发热可能略高于 perfearly2；36 段静态渐变内存可忽略。
+- 未动：lvl2200 patch、粒子、spring、高德接力、控制中心自动收起、perfearly1 静止早退。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2 变更（彩虹光晕 GPU 侧，视觉几乎零变化）：
 - 现象：开了彩虹跑马灯/光晕跟随时，有浮窗除了 CPU 空转还有 GPU 侧开销——
   光晕色相每帧 [UIColor colorWithHue:] + colorWithAlphaComponent + 取 CGColor，
