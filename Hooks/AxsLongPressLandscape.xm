@@ -335,19 +335,25 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
     return nil;
 }
 
-// --- lpress9/10: anti-flash cover --------------------------------------------
+// --- lpress9/10/11: anti-flash cover -----------------------------------------
 // lpress8 device test: in-place content rotation WORKS, but for an instant
 // half of the window flashes white (frame reshape and content-host swap land
 // in different instants). Mask it with a snapshot laid ON TOP.
 //
-// lpress9 lesson (device log + user report "白屏更严重了"): layer
-// renderInContext CANNOT capture the hosted FBScene content -- it is a remote
-// layer tree owned by the render server, so the in-process render came back
-// (near-)blank white, covering the WHOLE window for ~0.5s, and once even took
-// ~1s to produce. Fix: use the render-server snapshot
-// (-snapshotViewAfterScreenUpdates:NO), which replicates the real pixels of
-// hosted content. If even that returns nil, skip the cover entirely --
-// worst case is the lpress8 half-flash, never a white sheet.
+// lpress9 lesson: layer renderInContext CANNOT capture the hosted FBScene
+// content (remote render-server tree) -> blank white sheet + once ~1s stall.
+// lpress10 lesson (user: "内容会挤到一坨"): the cover was added INSIDE the
+// container with flexible autoresizing, so as the container animated its
+// reshape the old-content snapshot was live-stretched into the wide frame --
+// the mask itself looked like the content being squished. Also the reshape
+// animation stretches the real content the same way.
+//
+// lpress11: cover goes on the WINDOW at the container's old frame, FIXED (no
+// autoresizing), so it never stretches with the reshape; and the reshape +
+// content rotation run inside a CATransaction with implicit actions disabled,
+// so the frame snaps instantly instead of animating a squeeze.
+static char axs_lpl_coverKey;
+
 static void axs_lpl_addSnapshotCover(UIView *container) {
     @try {
         if (container.window == nil || container.bounds.size.width < 1 ||
@@ -357,26 +363,31 @@ static void axs_lpl_addSnapshotCover(UIView *container) {
             axs_lpl_log(@"COVER snapshotView unavailable, skipping cover");
             return;
         }
-        snap.frame = container.bounds;
-        snap.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        snap.userInteractionEnabled = NO;   // touches must pass through
+        UIView *host = container.superview ?: container.window;
+        snap.frame = [container convertRect:container.bounds toView:host];
+        snap.autoresizingMask = UIViewAutoresizingNone;   // lpress11: NEVER stretch
+        snap.userInteractionEnabled = NO;                 // touches must pass through
         snap.tag = 918273;
-        [container addSubview:snap];
-        [container bringSubviewToFront:snap];
-        axs_lpl_log(@"COVER render-server snapshot added (%f x %f)",
-                    container.bounds.size.width, container.bounds.size.height);
+        [host addSubview:snap];
+        [host bringSubviewToFront:snap];
+        objc_setAssociatedObject(container, &axs_lpl_coverKey, snap,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        axs_lpl_log(@"COVER render-server snapshot on window at %@",
+                    NSStringFromCGRect(snap.frame));
     } @catch (NSException *e) {
         axs_lpl_log(@"COVER exception %@: %@", [e name], [e reason]);
     }
 }
 
 static void axs_lpl_fadeOutCover(UIView *container) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
-            UIView *cv = [container viewWithTag:918273];
+            UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
             if (cv == nil) return;
-            [UIView animateWithDuration:0.2 animations:^{ cv.alpha = 0.0; }
+            objc_setAssociatedObject(container, &axs_lpl_coverKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [UIView animateWithDuration:0.25 animations:^{ cv.alpha = 0.0; }
                              completion:^(BOOL finished){ [cv removeFromSuperview]; }];
             axs_lpl_log(@"COVER faded out");
         } @catch (NSException *ignored) { }
@@ -436,20 +447,28 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     // 3) Container frame reshape FIRST: when the content host swaps below,
     //    the window is already the right shape (previously the reshape ran
     //    after the swap, leaving one half exposed -> white flash).
+    //    lpress11: run it with implicit CA actions DISABLED so the frame
+    //    snaps instead of animating a squeeze of the content underneath.
     SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
-    if ([container respondsToSelector:sApply]) {
-        ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
-        axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
-    }
-
-    // 4) Content rotation under the cover.
     BOOL rotated = NO;
-    if (canRotate) {
-        rotated = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
-            driver, sUpdate, orient, session, ctx);
-        axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d",
-                    (long)orient, rotated ? 1 : 0);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    @try {
+        if ([container respondsToSelector:sApply]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+            axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
+        }
+        // 4) Content rotation under the fixed cover.
+        if (canRotate) {
+            rotated = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
+                driver, sUpdate, orient, session, ctx);
+            axs_lpl_log(@"ROTATE driver update orient=%ld ok=%d",
+                        (long)orient, rotated ? 1 : 0);
+        }
+    } @catch (NSException *e) {
+        axs_lpl_log(@"ROTATE exception %@: %@", [e name], [e reason]);
     }
+    [CATransaction commit];
 
     // 5) Reveal: fade the snapshot cover away once the swap has settled.
     axs_lpl_fadeOutCover(cView);
@@ -683,7 +702,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress10)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress11)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

@@ -1,3 +1,16 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress11 变更（修切换时内容挤成一坨）：
+- lpress10 真机反馈：白屏没了，但切换时"内容挤到一坨"。两个来源：
+  1) 遮罩快照加在容器内、开着 autoresizing —— 容器做改形动画时旧画面快照被实时
+     拉伸成横的，遮罩本身看起来就是内容被压扁；
+  2) 容器改形本身的隐式动画把真实内容也做了挤压动画。
+- 修复（仅 AxsLongPressLandscape.xm）：
+  1) 遮罩挂到容器 superview（窗口层）、frame 取容器当前坐标转换、autoresizingMask=None，
+     绝不跟随改形拉伸；引用改存 associated object（viewWithTag 依赖宿主不再适用）。
+  2) 容器 sc_applyContentOrientation: + driver 内容旋转包进 CATransaction
+     setDisableActions:YES —— 改形瞬间成形，不播挤压动画。
+  3) 遮罩 0.5s 后 0.25s 淡出；日志标记 lpress11。
+- 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress10 变更（修遮罩白屏：改用渲染服务级快照）：
 - lpress9 真机日志+用户反馈：遮罩本身变成了整块白屏（比原来的半边闪更糟）——
   layer renderInContext 截不到远程托管的 FBScene 内容（渲染服务持有，进程内渲染出白底），
