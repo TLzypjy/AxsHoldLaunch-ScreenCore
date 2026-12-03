@@ -244,7 +244,6 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
             @"sc_applyContentOrientation:",       // container resize (confirmed v24@0:8q16)
         ];
         NSInteger landscapeValue = 3;              // UIInterfaceOrientationLandscapeLeft
-        NSInteger portraitValue = 1;               // UIInterfaceOrientationPortrait
         BOOL applied = NO;
         for (NSString *name in selectors) {
             SEL sel = NSSelectorFromString(name);
