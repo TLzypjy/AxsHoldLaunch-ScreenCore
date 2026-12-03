@@ -114,7 +114,7 @@ check "dylib has no sc_sessionDidBeginHosting selector" sh -c "test \$(strings -
 # "no sc_closeSession selector" assertion is intentionally replaced.
 check "plist has long-press landscape switch" sh -c "plutil -p '$BUNDLE/SplitSettings.plist' | grep -q 'HoldPressLandscapeEnabled'"
 check "dylib has long-press landscape switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'HoldPressLandscapeEnabled'"
-check "dylib has lpress2 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress2'"
+check "dylib has lpress4 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress4'"
 check "dylib has dismiss module load log (beautify.224)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'DME module loaded in SpringBoard'"
 check "dylib has dismiss log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-dismiss-effect.log'"
 check "dylib has dismiss switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'splitBeautifyDismissAnimEnabled'"
