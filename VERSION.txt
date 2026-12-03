@@ -1,3 +1,13 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress12 变更（修切换时出现两个浮窗）：
+- lpress11 真机反馈：横屏浮窗出来了、竖屏浮窗(遮罩)才消失，能看到两个浮窗。
+  原因：遮罩固定在窗口层盖旧画面，但容器改形立即执行——新横窗立刻出现在遮罩旁边。
+- 修复（仅 AxsLongPressLandscape.xm，lpress12）：
+  1) 顺序改为：加遮罩 → 先只做内容旋转（容器保持旧形状，遮罩严实盖住，全程只有一个窗）
+     → 0.28s 后场景重绘完成 → 改形（snap，无挤压动画）与揭盖淡出(0.25s)同时进行。
+  2) fadeOutCover 改为立即淡出（时机由调用方决定）；无内容旋转时退回旧的立即改形路径。
+  3) 日志标记 lpress12，新增 "container applied orient=%ld at reveal" 行。
+- 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress11 变更（修切换时内容挤成一坨）：
 - lpress10 真机反馈：白屏没了，但切换时"内容挤到一坨"。两个来源：
   1) 遮罩快照加在容器内、开着 autoresizing —— 容器做改形动画时旧画面快照被实时

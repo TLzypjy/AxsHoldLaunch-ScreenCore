@@ -379,9 +379,10 @@ static void axs_lpl_addSnapshotCover(UIView *container) {
     }
 }
 
+// lpress12: fade immediately -- the caller decides WHEN to reveal (after the
+// scene has redrawn under the cover).
 static void axs_lpl_fadeOutCover(UIView *container) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
             if (cv == nil) return;
@@ -444,21 +445,16 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     UIView *cView = (UIView *)container;
     axs_lpl_addSnapshotCover(cView);
 
-    // 3) Container frame reshape FIRST: when the content host swaps below,
-    //    the window is already the right shape (previously the reshape ran
-    //    after the swap, leaving one half exposed -> white flash).
-    //    lpress11: run it with implicit CA actions DISABLED so the frame
-    //    snaps instead of animating a squeeze of the content underneath.
+    // 3) lpress12: rotate the CONTENT first while the container KEEPS ITS OLD
+    //    FRAME. The fixed cover exactly hides the container, so during the
+    //    swap only ONE window is ever on screen. Reshaping immediately (like
+    //    lpress11 did) put the new landscape window next to the still-visible
+    //    cover -> user saw TWO floating windows.
     SEL sApply = NSSelectorFromString(@"sc_applyContentOrientation:");
     BOOL rotated = NO;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     @try {
-        if ([container respondsToSelector:sApply]) {
-            ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
-            axs_lpl_log(@"ROTATE container applied orient=%ld", (long)orient);
-        }
-        // 4) Content rotation under the fixed cover.
         if (canRotate) {
             rotated = ((BOOL (*)(id, SEL, NSInteger, id, id))objc_msgSend)(
                 driver, sUpdate, orient, session, ctx);
@@ -470,12 +466,40 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     }
     [CATransaction commit];
 
-    // 5) Reveal: fade the snapshot cover away once the swap has settled.
-    axs_lpl_fadeOutCover(cView);
-
-    if (!rotated) {
+    if (!rotated && !canRotate) {
+        // No content rotation available: just reshape (old lpress2 behaviour).
+        if ([container respondsToSelector:sApply]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+            axs_lpl_log(@"ROTATE container applied orient=%ld (no content rotation)", (long)orient);
+        }
+        axs_lpl_fadeOutCover(cView);
         axs_lpl_log(@"ROTATE content rotation unavailable this round -> container widened only");
+        return;
     }
+
+    // 4) Reveal: once the scene has redrawn at the new orientation, reshape
+    //    the container (instant snap, no squeeze animation) and crossfade the
+    //    cover away at the same time. From the user's view the portrait
+    //    window simply "becomes" the landscape one.
+    BOOL rotatedCopy = rotated;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        @try {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            if ([container respondsToSelector:sApply]) {
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+                axs_lpl_log(@"ROTATE container applied orient=%ld at reveal", (long)orient);
+            }
+            [CATransaction commit];
+            axs_lpl_fadeOutCover(cView);   // 0.25s crossfade from the old look
+            if (!rotatedCopy) {
+                axs_lpl_log(@"ROTATE driver update failed -> container widened at reveal");
+            }
+        } @catch (NSException *e) {
+            axs_lpl_log(@"REVEAL exception %@: %@", [e name], [e reason]);
+        }
+    });
 }
 
 // --- gesture target ---------------------------------------------------------
@@ -702,7 +726,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress11)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress12)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
