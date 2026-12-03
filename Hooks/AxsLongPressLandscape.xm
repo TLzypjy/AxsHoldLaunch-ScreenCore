@@ -315,8 +315,17 @@ static void axs_lpl_scanAndAttach(void) {
     @try {
         if (!axs_lpl_enabled()) return;              // switch off -> do nothing
         UIApplication *app = [UIApplication sharedApplication];
-        for (UIWindow *win in app.windows) {
-            axs_lpl_attachIntoView(win, 0);
+        // UIApplication.windows is deprecated since iOS 15 and the build uses
+        // -Werror; iterate foreground UIWindowScenes instead (same pattern as
+        // the Control-Center dismiss module, proven on-device).
+        for (UIScene *scene in app.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            if (ws.activationState != UISceneActivationStateForegroundActive &&
+                ws.activationState != UISceneActivationStateForegroundInactive) continue;
+            for (UIWindow *win in ws.windows) {
+                axs_lpl_attachIntoView(win, 0);
+            }
         }
     } @catch (NSException *e) {
         axs_lpl_log(@"scan exception %@: %@", [e name], [e reason]);
