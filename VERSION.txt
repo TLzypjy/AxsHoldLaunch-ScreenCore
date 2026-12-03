@@ -1,3 +1,20 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress1 变更（长按顶部切横屏，独立模块，实验性）：
+- 需求：长按浮窗顶部手势区域，把当前浮窗切换为横屏（窗口变宽、内容横屏）；点击顶部仍全屏。
+- 实现（新建 Hooks/AxsLongPressLandscape.xm，不改任何现有 hook，删掉文件即移除）：
+  1) 运行时定位声明 sc_handleFullscreenTap: 的类（FSP probe 真机已验证该 selector 可用，
+     签名为单对象参数），hook 该 handler；在每次调用时幂等地给该 view 挂一个
+     UILongPressGestureRecognizer（0.6s、可移动 12pt、允许与其他手势并存）。
+  2) 长按时沿 superview 找到 SCFloatingContainerView，反射调用 ScreenCore 自带的
+     sc_applyContentOrientation: / setContentOrientation:（二进制中确认存在，
+     sc_applyContentOrientation: 签名 v24@0:8q16，方向值 LandscapeLeft=3 / Right=4），
+     只在参数确认为整型时才调用，失败只写日志。
+  3) 长按触发后在 0.35s 窗口内吞掉随之而来的点击全屏，避免一次手势既旋转又全屏。
+  4) 开关 splitLongPressLandscapeEnabled 默认开；全部逻辑包在 @try/@catch；
+     详细日志写到 /var/mobile/Documents/sc-longpress-landscape.log 供真机排错。
+- 风险：方向切换接口归属需在真机日志确认；部分 app 可能强制竖屏导致观感不佳；
+  与浮窗 spring / 粒子 / 高德接力的相互作用未在本机验证。若真机无效，看日志即可定位。
+- 未动：lvl2200 patch、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1 变更（增加光圈/光晕颜色档位）：
 - 需求：原光圈 conic 渐变仅 12 段色相、光晕跟随彩虹仅 72 档（5°/档），颜色变化偏少。
 - 改动（仅 AxsBeautifyRing.xm 两个常量，不动 perfearly2 缓存/早退结构）：
