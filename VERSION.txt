@@ -1,11 +1,18 @@
-beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress15 变更（真实窗口直接变形，去掉快照替身）：
-- lpress14 真机反馈：缩放变形的遮罩滑行仍像两个浮窗。用户明确要"真实窗口直接变"。
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress16 变更（找到新容器，真·单窗变形）：
+- lpress15 真机日志/视频找到真正根因（前 15 版都治错了方向）：
+  * 日志出现 3 次独立的 "attached long-press to SCFloatingContainerView" —— 手势只会在
+    新容器实例上重新挂载，说明 sc_updateInterfaceOrientation: 让 ScreenCore 新建了容器；
+  * 视频原始帧拍到同时存在"横屏科学计算器 + 竖屏普通计算器"两个真实窗口。
+  => 双窗不是快照残影，是两个真实容器；lpress15 的动画落在本将被丢弃的旧容器上，
+     所以看不到变形。
 - 修改（仅 AxsLongPressLandscape.xm）：
-  1) 揭盖瞬间直接移除遮罩（不再滑行/淡出），画面里永远只有真实窗口。
-  2) 容器改形放进 UIView animateWithDuration:0.3 动画块：ScreenCore 在块内设 frame
-     则真实窗口平滑从竖变横（内容已是横屏，无挤压）；内部异步布局则干净瞬变。
-  3) 时序不变：0.18s 定格（内容旋转被遮罩隐藏）→ 揭盖 + 真实窗口变形。
-  4) 标记 lpress15。
+  1) driver 旋转前记录旧容器在 window 中的 frame。
+  2) 旋转后轮询（0.05s×10）抓 ScreenCore 新建的容器（实例!=旧、方向符合目标、未隐藏）。
+  3) 找到后：旧容器 hidden=YES + alpha=0 + 禁交互，遮罩同步移除 —— 屏幕只留一个新容器。
+  4) 新容器先设成旧 rect（禁隐式动画），再 UIView animateWithDuration:0.32 动画到它
+     自己的横屏 rect —— 真实窗口自己竖→横变形，内容已是横屏。
+  5) 给新容器立刻挂长按手势；找不到新实例则退回原容器变形。
+  6) 标记 lpress16。
 - 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
 
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress14 变更（揭盖改为画中画缩放变形动画）：

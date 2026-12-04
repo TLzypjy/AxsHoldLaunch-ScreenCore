@@ -379,23 +379,167 @@ static void axs_lpl_addSnapshotCover(UIView *container) {
     }
 }
 
-// lpress15: the user wants the REAL window to transform itself -- no ghost
+// lpress16: the user wants the REAL window to transform itself -- no ghost
 // image gliding next to it (lpress14's morph still read as two windows).
 // Remove the cover instantly; the container's own reshape runs inside a
 // UIView animation block, so the real window animates portrait -> landscape
 // whenever ScreenCore sets frames within the block (falls back to a clean
 // snap if ScreenCore lays out asynchronously).
 static void axs_lpl_removeCoverNow(UIView *container) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @try {
-            UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
-            if (cv == nil) return;
-            objc_setAssociatedObject(container, &axs_lpl_coverKey, nil,
-                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [cv removeFromSuperview];
-            axs_lpl_log(@"COVER removed instantly (real-window morph follows)");
-        } @catch (NSException *ignored) { }
-    });
+    @try {
+        UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
+        if (cv == nil) return;
+        objc_setAssociatedObject(container, &axs_lpl_coverKey, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [cv removeFromSuperview];
+        axs_lpl_log(@"COVER removed instantly (real-window morph follows)");
+    } @catch (NSException *ignored) { }
+}
+
+// lpress16: collect every live SCFloatingContainerView in the hierarchy.
+// ScreenCore spawns a BRAND NEW container when the driver rotates the hosted
+// scene; the old one lingers (device log: three separate "attached long-press"
+// events, video: portrait + landscape calculators on screen at once). To keep
+// a single real window we must find that new container by instance identity.
+static void axs_lpl_collectContainersIn(UIView *view, NSMutableArray *out, int depth) {
+    if (view == nil || depth > 12) return;
+    @try {
+        const char *cn = axs_lpl_className(view);
+        if (cn != NULL && strstr(cn, "SCFloatingContainerView") != NULL) {
+            [out addObject:view];
+            return;
+        }
+        for (UIView *sub in view.subviews) {
+            axs_lpl_collectContainersIn(sub, out, depth + 1);
+        }
+    } @catch (NSException *ignored) { }
+}
+
+static NSArray *axs_lpl_allContainers(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        for (UIScene *scene in app.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            for (UIWindow *win in ws.windows) {
+                axs_lpl_collectContainersIn(win, out, 0);
+            }
+        }
+    } @catch (NSException *ignored) { }
+    return out;
+}
+
+// Snapshot the container instances that exist BEFORE rotation, so the hunt
+// only accepts a container that is genuinely new (not another app's floating
+// window that happens to match the target orientation).
+static NSArray *axs_lpl_containerPointers(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (UIView *c in axs_lpl_allContainers()) {
+        [out addObject:[NSValue valueWithPointer:(__bridge void *)c]];
+    }
+    return out;
+}
+
+static BOOL axs_lpl_isNewContainer(UIView *cand, NSArray *oldPointers) {
+    NSValue *v = [NSValue valueWithPointer:(__bridge void *)cand];
+    return ![oldPointers containsObject:v];
+}
+
+// lpress16: forward declaration (defined below with the gesture plumbing).
+static void axs_lpl_attachLongPress(UIView *view);
+
+// lpress16: animate the freshly-created real container from the OLD window
+// rect to its own landscape rect. The old container is hidden first so only
+// one real window is ever on screen.
+static void axs_lpl_revealMorph(UIView *targetView, UIView *sourceView,
+                                CGRect oldRectInWindow) {
+    @try {
+        UIView *host = targetView.superview ?: targetView.window;
+        if (host == nil) {
+            axs_lpl_removeCoverNow(sourceView);
+            return;
+        }
+        CGRect targetRect = [targetView convertRect:targetView.bounds toView:host];
+        CGRect startRect = oldRectInWindow;
+        if (targetView.window != nil) {
+            startRect = [targetView.window convertRect:oldRectInWindow toView:host];
+        }
+        if (startRect.size.width < 1 || startRect.size.height < 1) {
+            startRect = targetRect;
+        }
+
+        // Hide the stale container before uncovering -> single real window.
+        if (targetView != sourceView) {
+            sourceView.hidden = YES;
+            sourceView.alpha = 0.0;
+            sourceView.userInteractionEnabled = NO;
+        }
+        axs_lpl_removeCoverNow(sourceView);
+        axs_lpl_attachLongPress(targetView);
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        targetView.frame = startRect;
+        [CATransaction commit];
+
+        axs_lpl_log(@"MORPH new=%d start=%@ target=%@",
+                    targetView != sourceView ? 1 : 0,
+                    NSStringFromCGRect(startRect), NSStringFromCGRect(targetRect));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIView animateWithDuration:0.32 delay:0.0
+                options:UIViewAnimationOptionCurveEaseInOut
+                animations:^{ targetView.frame = targetRect; }
+                completion:^(BOOL finished){
+                    targetView.frame = targetRect;   // pin final rect
+                    axs_lpl_log(@"MORPH done, only real window remains");
+                }];
+        });
+    } @catch (NSException *e) {
+        axs_lpl_log(@"MORPH exception %@: %@", [e name], [e reason]);
+        axs_lpl_removeCoverNow(sourceView);
+    }
+}
+
+// lpress16: poll for the new container ScreenCore swapped in, then morph it.
+static void axs_lpl_huntNewContainer(UIView *sourceView, CGRect oldRectInWindow,
+                                     NSArray *oldPointers, SEL sApply,
+                                     NSInteger orient, BOOL toLandscape, int tries) {
+    @try {
+        UIView *found = nil;
+        for (UIView *cand in axs_lpl_allContainers()) {
+            if (!axs_lpl_isNewContainer(cand, oldPointers)) continue;
+            if (cand.window == nil) continue;
+            if (cand.hidden) continue;
+            CGSize cs = cand.bounds.size;
+            if (cs.width < 1 || cs.height < 1) continue;
+            BOOL wide = (cs.width > cs.height);
+            if (wide == toLandscape) { found = cand; break; }
+        }
+        if (found != nil) {
+            axs_lpl_log(@"MORPH found new container %s frame=%@",
+                        axs_lpl_className(found), NSStringFromCGRect(found.frame));
+            axs_lpl_revealMorph(found, sourceView, oldRectInWindow);
+            return;
+        }
+        if (tries < 10) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                axs_lpl_huntNewContainer(sourceView, oldRectInWindow, oldPointers,
+                                         sApply, orient, toLandscape, tries + 1);
+            });
+            return;
+        }
+        // No new instance: ScreenCore reused the container -> morph original.
+        axs_lpl_log(@"MORPH no new container, morphing original");
+        if ([sourceView respondsToSelector:sApply]) {
+            ((void (*)(id, SEL, NSInteger))objc_msgSend)(sourceView, sApply, orient);
+        }
+        axs_lpl_revealMorph(sourceView, sourceView, oldRectInWindow);
+    } @catch (NSException *e) {
+        axs_lpl_log(@"MORPH hunt exception %@: %@", [e name], [e reason]);
+        axs_lpl_removeCoverNow(sourceView);
+    }
 }
 
 // Toggle the floating window in place: rotate the app CONTENT through the
@@ -446,6 +590,14 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     //    The white half-flash came from the frame reshape and the content-host
     //    swap not landing in the same instant; the cover hides both.
     UIView *cView = (UIView *)container;
+    // lpress16: record the OLD rect in window coords BEFORE driver rotation
+    // (the source container's own bounds change once ScreenCore lays out).
+    CGRect oldRectInWindow = CGRectZero;
+    if (cView.window != nil) {
+        oldRectInWindow = [cView convertRect:cView.bounds toView:cView.window];
+    }
+    NSArray *oldPointers = axs_lpl_containerPointers();
+    axs_lpl_log(@"MORPH baseline containers=%lu", (unsigned long)oldPointers.count);
     axs_lpl_addSnapshotCover(cView);
 
     // 3) lpress12: rotate the CONTENT first while the container KEEPS ITS OLD
@@ -480,29 +632,12 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
         return;
     }
 
-    // 4) lpress15 reveal: drop the cover instantly (NO ghost image), then let
-    //    the REAL container reshape inside a UIView animation block. If
-    //    ScreenCore sets frames within the block the real window morphs
-    //    portrait -> landscape with the landscape content inside; if it lays
-    //    out asynchronously the window simply snaps -- either way only the
-    //    real window is ever on screen.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        @try {
-            axs_lpl_removeCoverNow(cView);
-            [UIView animateWithDuration:0.3 delay:0.0
-                options:UIViewAnimationOptionCurveEaseInOut
-                animations:^{
-                    if ([container respondsToSelector:sApply]) {
-                        ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
-                        axs_lpl_log(@"ROTATE container reshaping (animated block) orient=%ld", (long)orient);
-                    }
-                }
-                completion:^(BOOL finished){ }];
-        } @catch (NSException *e) {
-            axs_lpl_log(@"REVEAL exception %@: %@", [e name], [e reason]);
-        }
-    });
+    // 4) lpress16 reveal: ScreenCore spawns a NEW container for the rotated
+    //    scene while the old one lingers (two real windows). Find that new
+    //    container, hide the stale one, and morph the NEW real window from the
+    //    old rect to its landscape rect -- single window, real animation.
+    axs_lpl_huntNewContainer(cView, oldRectInWindow, oldPointers,
+                             sApply, orient, toLandscape, 0);
 }
 
 // --- gesture target ---------------------------------------------------------
@@ -729,7 +864,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress15)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress16)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
