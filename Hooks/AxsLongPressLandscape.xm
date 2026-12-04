@@ -354,37 +354,9 @@ static id axs_lpl_huntContext(id driver, id session, UIView *container) {
 // so the frame snaps instantly instead of animating a squeeze.
 static char axs_lpl_coverKey;
 
-static void axs_lpl_addSnapshotCover(UIView *container) {
-    @try {
-        if (container.window == nil || container.bounds.size.width < 1 ||
-            container.bounds.size.height < 1) return;
-        UIView *snap = [container snapshotViewAfterScreenUpdates:NO];
-        if (snap == nil) {
-            axs_lpl_log(@"COVER snapshotView unavailable, skipping cover");
-            return;
-        }
-        UIView *host = container.superview ?: container.window;
-        snap.frame = [container convertRect:container.bounds toView:host];
-        snap.autoresizingMask = UIViewAutoresizingNone;   // lpress11: NEVER stretch
-        snap.userInteractionEnabled = NO;                 // touches must pass through
-        snap.tag = 918273;
-        [host addSubview:snap];
-        [host bringSubviewToFront:snap];
-        objc_setAssociatedObject(container, &axs_lpl_coverKey, snap,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        axs_lpl_log(@"COVER render-server snapshot on window at %@",
-                    NSStringFromCGRect(snap.frame));
-    } @catch (NSException *e) {
-        axs_lpl_log(@"COVER exception %@: %@", [e name], [e reason]);
-    }
-}
-
-// lpress17: the user wants the REAL window to transform itself -- no ghost
-// image gliding next to it (lpress14's morph still read as two windows).
-// Remove the cover instantly; the container's own reshape runs inside a
-// UIView animation block, so the real window animates portrait -> landscape
-// whenever ScreenCore sets frames within the block (falls back to a clean
-// snap if ScreenCore lays out asynchronously).
+// lpress17: the snapshot cover was removed entirely (it read as a second
+// floating window). This cleanup remains as a no-op safety net for any cover
+// left over from a previous in-flight rotation.
 static void axs_lpl_removeCoverNow(UIView *container) {
     @try {
         UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
