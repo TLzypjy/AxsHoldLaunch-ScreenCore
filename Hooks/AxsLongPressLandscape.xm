@@ -379,32 +379,21 @@ static void axs_lpl_addSnapshotCover(UIView *container) {
     }
 }
 
-// lpress14: PiP morph reveal -- the cover GLIDES from the old portrait rect
-// to the new landscape rect while fading out, like the floating window laying
-// itself down. The container snaps to its landscape frame first; the morphing
-// cover rides on top of it, so the swap reads as one continuous motion.
-static void axs_lpl_morphCoverOut(UIView *container) {
+// lpress15: the user wants the REAL window to transform itself -- no ghost
+// image gliding next to it (lpress14's morph still read as two windows).
+// Remove the cover instantly; the container's own reshape runs inside a
+// UIView animation block, so the real window animates portrait -> landscape
+// whenever ScreenCore sets frames within the block (falls back to a clean
+// snap if ScreenCore lays out asynchronously).
+static void axs_lpl_removeCoverNow(UIView *container) {
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
             UIView *cv = objc_getAssociatedObject(container, &axs_lpl_coverKey);
-            if (cv == nil || cv.superview == nil) return;
+            if (cv == nil) return;
             objc_setAssociatedObject(container, &axs_lpl_coverKey, nil,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            UIView *host = cv.superview;
-            CGRect from = cv.frame;
-            CGRect to = [container convertRect:container.bounds toView:host];
-            [UIView animateWithDuration:0.25 delay:0.0
-                options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
-                animations:^{
-                    cv.frame = to;
-                    cv.alpha = 0.0;
-                }
-                completion:^(BOOL finished){ [cv removeFromSuperview]; }];
-            axs_lpl_log(@"COVER morph %.0fx%.0f@%.0f,%.0f -> %.0fx%.0f@%.0f,%.0f (0.25s)",
-                        from.size.width, from.size.height,
-                        from.origin.x, from.origin.y,
-                        to.size.width, to.size.height,
-                        to.origin.x, to.origin.y);
+            [cv removeFromSuperview];
+            axs_lpl_log(@"COVER removed instantly (real-window morph follows)");
         } @catch (NSException *ignored) { }
     });
 }
@@ -486,30 +475,30 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
             ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
             axs_lpl_log(@"ROTATE container applied orient=%ld (no content rotation)", (long)orient);
         }
-        axs_lpl_morphCoverOut(cView);
+        axs_lpl_removeCoverNow(cView);
         axs_lpl_log(@"ROTATE content rotation unavailable this round -> container widened only");
         return;
     }
 
-    // 4) Reveal: once the scene has redrawn at the new orientation, reshape
-    //    the container (instant snap, no squeeze animation) and crossfade the
-    //    cover away at the same time. From the user's view the portrait
-    //    window simply "becomes" the landscape one.
-    BOOL rotatedCopy = rotated;
+    // 4) lpress15 reveal: drop the cover instantly (NO ghost image), then let
+    //    the REAL container reshape inside a UIView animation block. If
+    //    ScreenCore sets frames within the block the real window morphs
+    //    portrait -> landscape with the landscape content inside; if it lays
+    //    out asynchronously the window simply snaps -- either way only the
+    //    real window is ever on screen.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            if ([container respondsToSelector:sApply]) {
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
-                axs_lpl_log(@"ROTATE container applied orient=%ld at reveal", (long)orient);
-            }
-            [CATransaction commit];
-            axs_lpl_morphCoverOut(cView);   // 0.25s PiP morph: glide to the new landscape rect while fading
-            if (!rotatedCopy) {
-                axs_lpl_log(@"ROTATE driver update failed -> container widened at reveal");
-            }
+            axs_lpl_removeCoverNow(cView);
+            [UIView animateWithDuration:0.3 delay:0.0
+                options:UIViewAnimationOptionCurveEaseInOut
+                animations:^{
+                    if ([container respondsToSelector:sApply]) {
+                        ((void (*)(id, SEL, NSInteger))objc_msgSend)(container, sApply, orient);
+                        axs_lpl_log(@"ROTATE container reshaping (animated block) orient=%ld", (long)orient);
+                    }
+                }
+                completion:^(BOOL finished){ }];
         } @catch (NSException *e) {
             axs_lpl_log(@"REVEAL exception %@: %@", [e name], [e reason]);
         }
@@ -740,7 +729,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress14)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress15)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

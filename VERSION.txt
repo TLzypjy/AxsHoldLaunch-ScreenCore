@@ -1,3 +1,13 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress15 变更（真实窗口直接变形，去掉快照替身）：
+- lpress14 真机反馈：缩放变形的遮罩滑行仍像两个浮窗。用户明确要"真实窗口直接变"。
+- 修改（仅 AxsLongPressLandscape.xm）：
+  1) 揭盖瞬间直接移除遮罩（不再滑行/淡出），画面里永远只有真实窗口。
+  2) 容器改形放进 UIView animateWithDuration:0.3 动画块：ScreenCore 在块内设 frame
+     则真实窗口平滑从竖变横（内容已是横屏，无挤压）；内部异步布局则干净瞬变。
+  3) 时序不变：0.18s 定格（内容旋转被遮罩隐藏）→ 揭盖 + 真实窗口变形。
+  4) 标记 lpress15。
+- 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress14 变更（揭盖改为画中画缩放变形动画）：
 - 用户选定动画方案 1：揭盖瞬间遮罩不再原地淡出，而是从旧竖窗 frame 平滑滑到新横窗
   frame 同时淡出（0.25s easeInOut），观感 = 浮窗自己"躺倒"变横屏。
