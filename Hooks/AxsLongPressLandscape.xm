@@ -102,6 +102,32 @@ static BOOL axs_lpl_enabled(void) {
     }
 }
 
+// lpress8-holddur1: how long the top long-press must be held (seconds) before
+// rotating. Reads OUR preference domain; default 0.6s, clamped to 0.2..5.0.
+static double axs_lpl_holdDuration(void) {
+    double v = 0.6;
+    @try {
+        NSArray *paths = @[
+            @"/var/mobile/Library/Preferences/com.axs.holdlaunch.plist",
+            @"/var/jb/var/mobile/Library/Preferences/com.axs.holdlaunch.plist",
+        ];
+        BOOL found = NO;
+        for (NSString *path in paths) {
+            NSDictionary *pref = [NSDictionary dictionaryWithContentsOfFile:path];
+            id o = [pref objectForKey:@"HoldPressLandscapeDuration"];
+            if ([o isKindOfClass:[NSNumber class]]) { v = [o doubleValue]; found = YES; break; }
+        }
+        if (!found) {
+            NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.axs.holdlaunch"];
+            id d = [defaults objectForKey:@"HoldPressLandscapeDuration"];
+            if ([d isKindOfClass:[NSNumber class]]) v = [d doubleValue];
+        }
+    } @catch (NSException *ignored) { }
+    if (v < 0.2) v = 0.2;
+    if (v > 5.0) v = 5.0;
+    return v;
+}
+
 // Find the first class that DECLARES a selector (proven pattern from FSP probe).
 static Class axs_lpl_firstClassDeclaring(SEL sel) {
     Class found = Nil;
@@ -508,18 +534,33 @@ static char axs_lpl_attachedKey;
 
 static void axs_lpl_attachLongPress(UIView *view) {
     if (view == nil) return;
-    if (objc_getAssociatedObject(view, &axs_lpl_attachedKey) != nil) return;
+    double dur = axs_lpl_holdDuration();
     @try {
+        // lpress8-holddur1: refresh the duration of an already-attached
+        // recognizer so a settings change takes effect without rebinding.
+        id existing = objc_getAssociatedObject(view, &axs_lpl_attachedKey);
+        if (existing != nil) {
+            if ([existing isKindOfClass:[UILongPressGestureRecognizer class]]) {
+                NSTimeInterval cur = ((UILongPressGestureRecognizer *)existing).minimumPressDuration;
+                NSTimeInterval diff = cur > dur ? (cur - dur) : (dur - cur);
+                if (diff > 0.001) {
+                    ((UILongPressGestureRecognizer *)existing).minimumPressDuration = dur;
+                    axs_lpl_log(@"duration updated to %.2fs", dur);
+                }
+            }
+            return;
+        }
         if (axs_lpl_target == nil) axs_lpl_target = [[AXSLPLongPressTarget alloc] init];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
             initWithTarget:axs_lpl_target action:@selector(handleLongPress:)];
-        lp.minimumPressDuration = 0.6;               // conservative: avoid eating taps
+        lp.minimumPressDuration = dur;              // from settings (default 0.6s)
         lp.allowableMovement = 12.0;
         lp.delegate = axs_lpl_target;
         [view addGestureRecognizer:lp];
         objc_setAssociatedObject(view, &axs_lpl_attachedKey, lp,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        axs_lpl_log(@"attached long-press to %s", axs_lpl_className(view));
+        axs_lpl_log(@"attached long-press to %s dur=%.2fs",
+                    axs_lpl_className(view), dur);
     } @catch (NSException *e) {
         axs_lpl_log(@"attach exception %@: %@", [e name], [e reason]);
     }
@@ -618,7 +659,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8-holddur1)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

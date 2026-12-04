@@ -1,3 +1,15 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur1 变更（长按横屏触发时长可设置）：
+- 需求：在长按顶部横屏开关下面增加一个触发时长滑条，控制长按多久才转横屏。
+- 修改：
+  1) SplitSettings.plist：在 HoldPressLandscapeEnabled 下插入 HoldPressLandscapeDuration
+     滑条（PSSliderCell + SCLabeledSliderCell 显示数值，默认 0.6s，范围 0.2~5.0s）。
+  2) AxsLongPressLandscape.xm：新增 axs_lpl_holdDuration() 读 com.axs.holdlaunch 域偏好
+     （含 roothide 路径 + NSUserDefaults 兜底，钳制 0.2~5.0）；手势 minimumPressDuration
+     改读该值；0.5s 扫描时对已挂手势刷新 duration，改设置即时生效无需解绑重绑。
+  3) 标记 lpress8-holddur1。
+- 未动：横屏旋转/context hunt 链路（仍是 lpress8）、粒子、spring、高德接力、控制中心收起、
+  perfearly2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8 变更（修复 context 搜捕：contexts 是 NSMapTable 不是 NSDictionary）：
 - lpress7 真机日志一锤定音：`CTX hunt: contexts not a dict (NSConcreteMapTable)` ——
   driver 的 contexts 容器是 NSMapTable，lpress7 用 isKindOfClass:NSDictionary 判断
