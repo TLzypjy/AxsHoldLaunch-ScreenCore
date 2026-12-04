@@ -379,7 +379,7 @@ static void axs_lpl_addSnapshotCover(UIView *container) {
     }
 }
 
-// lpress16: the user wants the REAL window to transform itself -- no ghost
+// lpress17: the user wants the REAL window to transform itself -- no ghost
 // image gliding next to it (lpress14's morph still read as two windows).
 // Remove the cover instantly; the container's own reshape runs inside a
 // UIView animation block, so the real window animates portrait -> landscape
@@ -396,7 +396,7 @@ static void axs_lpl_removeCoverNow(UIView *container) {
     } @catch (NSException *ignored) { }
 }
 
-// lpress16: collect every live SCFloatingContainerView in the hierarchy.
+// lpress17: collect every live SCFloatingContainerView in the hierarchy.
 // ScreenCore spawns a BRAND NEW container when the driver rotates the hosted
 // scene; the old one lingers (device log: three separate "attached long-press"
 // events, video: portrait + landscape calculators on screen at once). To keep
@@ -446,30 +446,29 @@ static BOOL axs_lpl_isNewContainer(UIView *cand, NSArray *oldPointers) {
     return ![oldPointers containsObject:v];
 }
 
-// lpress16: forward declaration (defined below with the gesture plumbing).
+// lpress17: forward declaration (defined below with the gesture plumbing).
 static void axs_lpl_attachLongPress(UIView *view);
 
-// lpress16: animate the freshly-created real container from the OLD window
-// rect to its own landscape rect. The old container is hidden first so only
-// one real window is ever on screen.
-static void axs_lpl_revealMorph(UIView *targetView, UIView *sourceView,
-                                CGRect oldRectInWindow) {
+// lpress17: clean single window. ScreenCore already lays the new container
+// out at its native target rect with the landscape content inside. Do NOT
+// squeeze it into the old rect (that caused squashed content + white band +
+// border lag). Just hide the stale container and drop the cover; the new real
+// window shows at its correct size on the very next frame, and the border
+// layer (which reads container.frame each tick) aligns with it immediately.
+static void axs_lpl_revealMorph(UIView *targetView, UIView *sourceView) {
     @try {
-        UIView *host = targetView.superview ?: targetView.window;
-        if (host == nil) {
+        if (targetView == nil || targetView.window == nil) {
             axs_lpl_removeCoverNow(sourceView);
             return;
         }
-        CGRect targetRect = [targetView convertRect:targetView.bounds toView:host];
-        CGRect startRect = oldRectInWindow;
-        if (targetView.window != nil) {
-            startRect = [targetView.window convertRect:oldRectInWindow toView:host];
-        }
-        if (startRect.size.width < 1 || startRect.size.height < 1) {
-            startRect = targetRect;
-        }
+        // Pin to the container's OWN native rect -- no reshape, no stretch.
+        CGRect native = targetView.frame;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        targetView.frame = native;
+        [CATransaction commit];
 
-        // Hide the stale container before uncovering -> single real window.
+        // Hide the stale container BEFORE uncovering -> single real window.
         if (targetView != sourceView) {
             sourceView.hidden = YES;
             sourceView.alpha = 0.0;
@@ -477,34 +476,18 @@ static void axs_lpl_revealMorph(UIView *targetView, UIView *sourceView,
         }
         axs_lpl_removeCoverNow(sourceView);
         axs_lpl_attachLongPress(targetView);
-
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        targetView.frame = startRect;
-        [CATransaction commit];
-
-        axs_lpl_log(@"MORPH new=%d start=%@ target=%@",
-                    targetView != sourceView ? 1 : 0,
-                    NSStringFromCGRect(startRect), NSStringFromCGRect(targetRect));
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [UIView animateWithDuration:0.32 delay:0.0
-                options:UIViewAnimationOptionCurveEaseInOut
-                animations:^{ targetView.frame = targetRect; }
-                completion:^(BOOL finished){
-                    targetView.frame = targetRect;   // pin final rect
-                    axs_lpl_log(@"MORPH done, only real window remains");
-                }];
-        });
+        axs_lpl_log(@"CLEAN target=%s frame=%@ new=%d",
+                    axs_lpl_className(targetView), NSStringFromCGRect(native),
+                    targetView != sourceView ? 1 : 0);
     } @catch (NSException *e) {
-        axs_lpl_log(@"MORPH exception %@: %@", [e name], [e reason]);
+        axs_lpl_log(@"CLEAN exception %@: %@", [e name], [e reason]);
         axs_lpl_removeCoverNow(sourceView);
     }
 }
 
-// lpress16: poll for the new container ScreenCore swapped in, then morph it.
-static void axs_lpl_huntNewContainer(UIView *sourceView, CGRect oldRectInWindow,
-                                     NSArray *oldPointers, SEL sApply,
-                                     NSInteger orient, BOOL toLandscape, int tries) {
+// lpress17: find the new container ScreenCore swapped in, then clean up.
+static void axs_lpl_huntNewContainer(UIView *sourceView, NSArray *oldPointers,
+                                     BOOL toLandscape, int tries) {
     @try {
         UIView *found = nil;
         for (UIView *cand in axs_lpl_allContainers()) {
@@ -517,28 +500,24 @@ static void axs_lpl_huntNewContainer(UIView *sourceView, CGRect oldRectInWindow,
             if (wide == toLandscape) { found = cand; break; }
         }
         if (found != nil) {
-            axs_lpl_log(@"MORPH found new container %s frame=%@",
+            axs_lpl_log(@"CLEAN found new container %s frame=%@",
                         axs_lpl_className(found), NSStringFromCGRect(found.frame));
-            axs_lpl_revealMorph(found, sourceView, oldRectInWindow);
+            axs_lpl_revealMorph(found, sourceView);
             return;
         }
-        if (tries < 10) {
+        if (tries < 20) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                axs_lpl_huntNewContainer(sourceView, oldRectInWindow, oldPointers,
-                                         sApply, orient, toLandscape, tries + 1);
+                (int64_t)(0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                axs_lpl_huntNewContainer(sourceView, oldPointers, toLandscape, tries + 1);
             });
             return;
         }
-        // No new instance: ScreenCore reused the container -> morph original.
-        axs_lpl_log(@"MORPH no new container, morphing original");
-        if ([sourceView respondsToSelector:sApply]) {
-            ((void (*)(id, SEL, NSInteger))objc_msgSend)(sourceView, sApply, orient);
-        }
-        axs_lpl_revealMorph(sourceView, sourceView, oldRectInWindow);
+        // No new instance: ScreenCore reused the same container. Hide nothing;
+        // it already has the right native rect. Just ensure the gesture stays.
+        axs_lpl_log(@"CLEAN no new container, keeping original");
+        axs_lpl_attachLongPress(sourceView);
     } @catch (NSException *e) {
-        axs_lpl_log(@"MORPH hunt exception %@: %@", [e name], [e reason]);
-        axs_lpl_removeCoverNow(sourceView);
+        axs_lpl_log(@"CLEAN hunt exception %@: %@", [e name], [e reason]);
     }
 }
 
@@ -586,19 +565,13 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
         axs_lpl_log(@"ROTATE: no session from manager");
     }
 
-    // 2) lpress9: cover the window with a snapshot BEFORE touching anything.
-    //    The white half-flash came from the frame reshape and the content-host
-    //    swap not landing in the same instant; the cover hides both.
+    // 2) lpress17: NO snapshot cover. The cover used to sit at the old rect
+    //    while ScreenCore spawned the new container at a DIFFERENT rect, so
+    //    the cover itself read as a second floating window. Clean single-window
+    //    means: hide the stale container the instant the new one exists.
     UIView *cView = (UIView *)container;
-    // lpress16: record the OLD rect in window coords BEFORE driver rotation
-    // (the source container's own bounds change once ScreenCore lays out).
-    CGRect oldRectInWindow = CGRectZero;
-    if (cView.window != nil) {
-        oldRectInWindow = [cView convertRect:cView.bounds toView:cView.window];
-    }
     NSArray *oldPointers = axs_lpl_containerPointers();
-    axs_lpl_log(@"MORPH baseline containers=%lu", (unsigned long)oldPointers.count);
-    axs_lpl_addSnapshotCover(cView);
+    axs_lpl_log(@"CLEAN baseline containers=%lu", (unsigned long)oldPointers.count);
 
     // 3) lpress12: rotate the CONTENT first while the container KEEPS ITS OLD
     //    FRAME. The fixed cover exactly hides the container, so during the
@@ -632,12 +605,11 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
         return;
     }
 
-    // 4) lpress16 reveal: ScreenCore spawns a NEW container for the rotated
-    //    scene while the old one lingers (two real windows). Find that new
-    //    container, hide the stale one, and morph the NEW real window from the
-    //    old rect to its landscape rect -- single window, real animation.
-    axs_lpl_huntNewContainer(cView, oldRectInWindow, oldPointers,
-                             sApply, orient, toLandscape, 0);
+    // 4) lpress17: ScreenCore spawns a NEW container for the rotated scene
+    //    while the old one lingers (two real windows). Find the new one and
+    //    hide the stale one immediately -- no cover, no squeeze animation.
+    //    New window shows at its native rect; border layer aligns next frame.
+    axs_lpl_huntNewContainer(cView, oldPointers, toLandscape, 0);
 }
 
 // --- gesture target ---------------------------------------------------------
@@ -864,7 +836,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress16)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress17)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

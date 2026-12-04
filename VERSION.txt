@@ -1,18 +1,16 @@
-beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress16 变更（找到新容器，真·单窗变形）：
-- lpress15 真机日志/视频找到真正根因（前 15 版都治错了方向）：
-  * 日志出现 3 次独立的 "attached long-press to SCFloatingContainerView" —— 手势只会在
-    新容器实例上重新挂载，说明 sc_updateInterfaceOrientation: 让 ScreenCore 新建了容器；
-  * 视频原始帧拍到同时存在"横屏科学计算器 + 竖屏普通计算器"两个真实窗口。
-  => 双窗不是快照残影，是两个真实容器；lpress15 的动画落在本将被丢弃的旧容器上，
-     所以看不到变形。
-- 修改（仅 AxsLongPressLandscape.xm）：
-  1) driver 旋转前记录旧容器在 window 中的 frame。
-  2) 旋转后轮询（0.05s×10）抓 ScreenCore 新建的容器（实例!=旧、方向符合目标、未隐藏）。
-  3) 找到后：旧容器 hidden=YES + alpha=0 + 禁交互，遮罩同步移除 —— 屏幕只留一个新容器。
-  4) 新容器先设成旧 rect（禁隐式动画），再 UIView animateWithDuration:0.32 动画到它
-     自己的横屏 rect —— 真实窗口自己竖→横变形，内容已是横屏。
-  5) 给新容器立刻挂长按手势；找不到新实例则退回原容器变形。
-  6) 标记 lpress16。
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress17 变更（干净单窗，去掉挤压动画）：
+- lpress16 真机视频反馈：切换时仍是两个浮窗；横屏内容被塞进旧竖屏 rect 做动画，
+  造成内容挤成一坨+底部白屏；边框 layer 另算一帧，跟不上窗口形变。
+- 结论（几何限制）：竖屏窗口"平滑变"横屏且内容不挤压做不到——内容重排是 ScreenCore
+  做的，我们只能改外框；任何塞旧 rect 的动画都会挤压内容 + 边框错位。
+- 修改（仅 AxsLongPressLandscape.xm，按用户选定"干净单窗"）：
+  1) 完全去掉快照遮罩（它停在旧 rect，新容器在新 rect，遮罩本身就像第二个浮窗）。
+  2) 去掉把新容器塞进旧 rect 再动画的逻辑——新容器保持 ScreenCore 给的原生 rect。
+  3) driver 旋转后轮询（0.03s×20）抓真正新建的容器（指针不在 baseline + 方向符合 + 未隐藏）。
+  4) 找到后：旧容器 hidden+alpha0+禁交互，屏幕立刻只剩一个新容器；内容不挤压，
+     边框 layer 下一帧读新容器 frame 自然对齐。
+  5) 立刻给新容器挂长按手势（可再次切换）；找不到新实例则保留原容器。
+  6) 标记 lpress17。代价：瞬切，无过渡动画（换取单窗 + 内容不挤压 + 边框对齐）。
 - 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
 
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress14 变更（揭盖改为画中画缩放变形动画）：
