@@ -1,3 +1,11 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress14 变更（揭盖改为画中画缩放变形动画）：
+- 用户选定动画方案 1：揭盖瞬间遮罩不再原地淡出，而是从旧竖窗 frame 平滑滑到新横窗
+  frame 同时淡出（0.25s easeInOut），观感 = 浮窗自己"躺倒"变横屏。
+- 实现（仅 AxsLongPressLandscape.xm）：fadeOutCover 替换为 morphCoverOut——
+  揭盖时先完成容器 snap 改形，再取容器新 frame（坐标转到宿主），遮罩 frame 动画
+  旧→新 + alpha 1→0，完成移除。定时线不变（0.18s 定格后揭盖）。
+- 未动：旋转链路、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress13 变更（缩短遮罩残留时间）：
 - lpress12 真机日志/视频：遮罩定格 0.28s + 淡出 0.25s，旧画面残留约 0.55s，用户感觉"有一会残留"。
 - 内容旋转（driver update）同步返回后，场景重绘只需一两帧（~0.1s），遮罩无需盖这么久。

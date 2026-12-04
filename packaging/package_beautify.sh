@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress13"
+VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress14"
 BASE_DEB="base/com.susudear.screencore_2.0.5+holdpress.1.deb"
 OUT="out"
 PKG="$OUT/pkg"
@@ -114,7 +114,7 @@ check "dylib has no sc_sessionDidBeginHosting selector" sh -c "test \$(strings -
 # "no sc_closeSession selector" assertion is intentionally replaced.
 check "plist has long-press landscape switch" sh -c "plutil -p '$BUNDLE/SplitSettings.plist' | grep -q 'HoldPressLandscapeEnabled'"
 check "dylib has long-press landscape switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'HoldPressLandscapeEnabled'"
-check "dylib has lpress13 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress13'"
+check "dylib has lpress14 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress14'"
 check "dylib has dismiss module load log (beautify.224)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'DME module loaded in SpringBoard'"
 check "dylib has dismiss log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-dismiss-effect.log'"
 check "dylib has dismiss switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'splitBeautifyDismissAnimEnabled'"
