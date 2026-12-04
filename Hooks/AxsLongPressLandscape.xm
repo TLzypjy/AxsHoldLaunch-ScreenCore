@@ -388,7 +388,7 @@ static void axs_lpl_fadeOutCover(UIView *container) {
             if (cv == nil) return;
             objc_setAssociatedObject(container, &axs_lpl_coverKey, nil,
                                      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [UIView animateWithDuration:0.25 animations:^{ cv.alpha = 0.0; }
+            [UIView animateWithDuration:0.12 animations:^{ cv.alpha = 0.0; }
                              completion:^(BOOL finished){ [cv removeFromSuperview]; }];
             axs_lpl_log(@"COVER faded out");
         } @catch (NSException *ignored) { }
@@ -482,7 +482,7 @@ static void axs_lpl_rotateContainer(id container, BOOL toLandscape) {
     //    cover away at the same time. From the user's view the portrait
     //    window simply "becomes" the landscape one.
     BOOL rotatedCopy = rotated;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         @try {
             [CATransaction begin];
@@ -726,7 +726,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress12)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress13)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });

@@ -1,3 +1,10 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress13 变更（缩短遮罩残留时间）：
+- lpress12 真机日志/视频：遮罩定格 0.28s + 淡出 0.25s，旧画面残留约 0.55s，用户感觉"有一会残留"。
+- 内容旋转（driver update）同步返回后，场景重绘只需一两帧（~0.1s），遮罩无需盖这么久。
+- 调整（仅时长，仅 AxsLongPressLandscape.xm）：定格 0.28s→0.18s，淡出 0.25s→0.12s，
+  总残留 0.55s→0.30s。标记 lpress13。
+- 未动：旋转链路/顺序、开关/plist、粒子、spring、高德接力、控制中心收起、perfearly1/2、colorplus1、lvl2200 patch。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress12 变更（修切换时出现两个浮窗）：
 - lpress11 真机反馈：横屏浮窗出来了、竖屏浮窗(遮罩)才消失，能看到两个浮窗。
   原因：遮罩固定在窗口层盖旧画面，但容器改形立即执行——新横窗立刻出现在遮罩旁边。
