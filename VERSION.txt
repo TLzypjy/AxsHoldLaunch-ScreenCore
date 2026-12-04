@@ -1,3 +1,11 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur2 变更（滑条改原生连续步进）：
+- holddur1 反馈：横屏触发时长滑条只能 0.2/1.2/2.2 这样跳——SCLabeledSliderCell 用 %.0f 显示、
+  按 1.0 步进离散（该 cell 设计就是整数滑条），小数范围取不到 0.6 这类值。
+- 修复（仅 SplitSettings.plist）：去掉 cellClass=SCLabeledSliderCell 与 showValue，
+  改用原生 PSSliderCell（连续可调，与面板内弹簧阻尼等 20+ 个原生滑条一致）。
+  代价：滑条旁不再显示数值。
+- 未动：时长读取/手势刷新逻辑、横屏旋转链路、其他模块。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur1 变更（长按横屏触发时长可设置）：
 - 需求：在长按顶部横屏开关下面增加一个触发时长滑条，控制长按多久才转横屏。
 - 修改：
