@@ -10,7 +10,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur3"
+VERSION="2.0.5+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur4"
 BASE_DEB="base/com.susudear.screencore_2.0.5+holdpress.1.deb"
 OUT="out"
 PKG="$OUT/pkg"
@@ -116,7 +116,7 @@ check "plist has long-press landscape switch" sh -c "plutil -p '$BUNDLE/SplitSet
 check "plist has landscape duration slider" sh -c "plutil -p '$BUNDLE/SplitSettings.plist' | grep -q 'HoldPressLandscapeDuration'"
 check "dylib has long-press landscape switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'HoldPressLandscapeEnabled'"
 check "dylib has landscape duration key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'HoldPressLandscapeDuration'"
-check "dylib has lpress8-holddur3 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress8-holddur3'"
+check "dylib has lpress8-holddur4 marker" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'lpress8-holddur4'"
 check "dylib has dismiss module load log (beautify.224)" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'DME module loaded in SpringBoard'"
 check "dylib has dismiss log path" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'Documents/sc-dismiss-effect.log'"
 check "dylib has dismiss switch key" sh -c "strings -a '$DYLIB_DIR/AxsHoldLaunch.dylib' | grep -q 'splitBeautifyDismissAnimEnabled'"

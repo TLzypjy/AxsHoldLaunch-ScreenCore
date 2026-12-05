@@ -1,3 +1,13 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur4 变更（滑条 0.1~3.0 秒，label 去括号）：
+- 用户截图反馈：holddur3 的整数档 2~50 不直观；label 被截断成"横屏触发时长(…"。
+- 修复：
+  1) 滑条改 0.1~3.0 秒（默认 0.6），label 恢复"横屏触发时长"（无括号）。
+     ScreenCore 滑条 cell 自带减/加按钮与可点击数值输入，可精准到 0.1 秒。
+  2) 代码直接用存储值当秒（撤销 holddur3 的除以 10）；换新 key HoldPressLandscapeDuration2
+     避免读到 holddur3 遗留的整数档位值；钳制 0.1~3.0。
+  3) 长按松手触发的 HoldPressThreshold 未动（字节级确认与 lpress8 一致）。
+- 未动：横屏旋转链路、其他模块。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur3 变更（整数档滑条，绕开步长限制）：
 - holddur2 反馈：两个滑条都只能 0.2/1.2/2.2 跳整数档——ScreenCore 的滑条 cell
   步长固定 1.0，换原生 cell 也没用；该行为是面板固有，长按松手触发那个一直如此。
