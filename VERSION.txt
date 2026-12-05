@@ -1,3 +1,13 @@
+beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur3 变更（整数档滑条，绕开步长限制）：
+- holddur2 反馈：两个滑条都只能 0.2/1.2/2.2 跳整数档——ScreenCore 的滑条 cell
+  步长固定 1.0，换原生 cell 也没用；该行为是面板固有，长按松手触发那个一直如此。
+- 修复：把触发时长滑条改成整数档 2~50（每档 0.1 秒），默认 6；显示 label 标0.1秒。
+  代码 axs_lpl_holdDuration() 读取后：raw>5 视为十分之一秒 /10，<=5 兼容旧版直接当秒；
+  钳制 0.2~5.0。这样步长 1.0 恰好提供 0.1 秒精度，6=0.6s、15=1.5s。
+- 未动：横屏旋转链路、其他滑条、其他模块。
+- 注意：长按松手触发的滑条未改（字节级确认与 lpress8 一致），它显示整数档但内置换算
+  按 ScreenCore 原逻辑走，不在本次范围。
+
 beautify.227-spring2-reveal4-reattach2-lvl2200-ccdismiss1-perfearly2-colorplus1-lpress8-holddur2 变更（滑条改原生连续步进）：
 - holddur1 反馈：横屏触发时长滑条只能 0.2/1.2/2.2 这样跳——SCLabeledSliderCell 用 %.0f 显示、
   按 1.0 步进离散（该 cell 设计就是整数滑条），小数范围取不到 0.6 这类值。

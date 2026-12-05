@@ -102,10 +102,13 @@ static BOOL axs_lpl_enabled(void) {
     }
 }
 
-// lpress8-holddur2: how long the top long-press must be held (seconds) before
-// rotating. Reads OUR preference domain; default 0.6s, clamped to 0.2..5.0.
+// lpress8-holddur3: how long the top long-press must be held before rotating.
+// ScreenCore's slider snaps to INTEGER steps (that is why 0.2..5.0 could only
+// hit 0.2/1.2/2.2). The slider now stores integer tenths of a second (2..50);
+// we divide by 10 to get seconds -- so 6 -> 0.6s, 15 -> 1.5s, with 0.1s
+// resolution. Values <= 5.0 are treated as legacy seconds for compatibility.
 static double axs_lpl_holdDuration(void) {
-    double v = 0.6;
+    double raw = 6.0;                       // default: 6 tenths = 0.6s
     @try {
         NSArray *paths = @[
             @"/var/mobile/Library/Preferences/com.axs.holdlaunch.plist",
@@ -115,14 +118,17 @@ static double axs_lpl_holdDuration(void) {
         for (NSString *path in paths) {
             NSDictionary *pref = [NSDictionary dictionaryWithContentsOfFile:path];
             id o = [pref objectForKey:@"HoldPressLandscapeDuration"];
-            if ([o isKindOfClass:[NSNumber class]]) { v = [o doubleValue]; found = YES; break; }
+            if ([o isKindOfClass:[NSNumber class]]) { raw = [o doubleValue]; found = YES; break; }
         }
         if (!found) {
             NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.axs.holdlaunch"];
             id d = [defaults objectForKey:@"HoldPressLandscapeDuration"];
-            if ([d isKindOfClass:[NSNumber class]]) v = [d doubleValue];
+            if ([d isKindOfClass:[NSNumber class]]) raw = [d doubleValue];
         }
     } @catch (NSException *ignored) { }
+    double v;
+    if (raw > 5.0) v = raw / 10.0;          // new: integer tenths (6 -> 0.6s)
+    else v = raw;                           // legacy: already in seconds
     if (v < 0.2) v = 0.2;
     if (v > 5.0) v = 5.0;
     return v;
@@ -536,7 +542,7 @@ static void axs_lpl_attachLongPress(UIView *view) {
     if (view == nil) return;
     double dur = axs_lpl_holdDuration();
     @try {
-        // lpress8-holddur2: refresh the duration of an already-attached
+        // lpress8-holddur3: refresh the duration of an already-attached
         // recognizer so a settings change takes effect without rebinding.
         id existing = objc_getAssociatedObject(view, &axs_lpl_attachedKey);
         if (existing != nil) {
@@ -659,7 +665,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8-holddur2)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8-holddur3)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
