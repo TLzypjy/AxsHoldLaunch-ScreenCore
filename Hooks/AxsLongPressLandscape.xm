@@ -102,7 +102,7 @@ static BOOL axs_lpl_enabled(void) {
     }
 }
 
-// lpress8-holddur4: how long the top long-press must be held before rotating.
+// lpress8-holddur5: how long the top long-press must be held before rotating.
 // The slider is 0.1..3.0 seconds with −/+ 0.2 buttons and a tappable value
 // field (ScreenCore's cell supports precise entry). Stored value IS seconds.
 // New key (Duration2) avoids reading stale integer-tenths values from holddur3.
@@ -538,7 +538,7 @@ static void axs_lpl_attachLongPress(UIView *view) {
     if (view == nil) return;
     double dur = axs_lpl_holdDuration();
     @try {
-        // lpress8-holddur4: refresh the duration of an already-attached
+        // lpress8-holddur5: refresh the duration of an already-attached
         // recognizer so a settings change takes effect without rebinding.
         id existing = objc_getAssociatedObject(view, &axs_lpl_attachedKey);
         if (existing != nil) {
@@ -661,7 +661,7 @@ static void axs_lpl_install(void) {
 %ctor {
     @autoreleasepool {
         if (objc_getClass("SpringBoard") == nil) return;
-        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8-holddur4)");
+        axs_lpl_log(@"LPL module loaded in SpringBoard (lpress8-holddur5)");
         axs_lpl_install();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ axs_lpl_install(); });
